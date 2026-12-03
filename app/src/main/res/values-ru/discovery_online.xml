@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_online_hugo">Лауреаты «Хьюго»: лучший роман</string>
+    <string name="discovery_online_fantasy">Фэнтези из Open Library</string>
+    <string name="discovery_online_science_fiction">Научная фантастика из Open Library</string>
+    <string name="discovery_online_mystery">Детективы из Open Library</string>
+</resources>

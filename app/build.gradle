@@ -20,8 +20,9 @@ android {
         }
         minSdk 26
         targetSdk 35
-        versionCode 20
-        versionName '2.4.2'
+        // Android update order stays monotonic even when the public version name changes.
+        versionCode 22
+        versionName '0.1.0-beta.2'
         ndk { abiFilters.addAll(requestedApkAbi == null ? supportedApkAbis : [requestedApkAbi]) }
     }
 

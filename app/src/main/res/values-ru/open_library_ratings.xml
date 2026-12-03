@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ol_settings">Оценки книг</string>
+    <string name="ol_settings_detail">Скачать или импортировать оценки Open Library</string>
+    <string name="ol_settings_description">Импортируй пакет оценок для Booktor (.jsonl.gz). Книги сопоставляются по названию и автору, каталог никуда не отправляется. Существующие оценки Фантлаба и других онлайн-источников сохраняются.</string>
+    <string name="ol_no_pack">Пакет оценок ещё не установлен.</string>
+    <string name="ol_installed">Снимок от %1$s · произведений с оценками: %2$s</string>
+    <string name="ol_import">Импортировать пакет</string>
+    <string name="ol_importing">Импортирую оценки…</string>
+    <string name="ol_import_progress">Импортировано произведений с оценками: %1$s</string>
+    <string name="ol_matching">Проверено записей в источнике: %1$s</string>
+    <string name="ol_pack_invalid">Пакет оценок повреждён или не поддерживается. Выбери .jsonl.gz для Booktor.</string>
+    <string name="ol_done">Снимок оценок от %1$s · найдено совпадений: %2$s</string>
+    <string name="ol_download_description">Booktor может скачать пакет оценок сам. Автозагрузка работает только по Wi-Fi без лимита трафика. Текущий пакет весит около 20 МБ.</string>
+    <string name="ol_auto_wifi">Автообновление по безлимитному Wi-Fi</string>
+    <string name="ol_download">Скачать сейчас</string>
+    <string name="ol_checking_update">Проверяю обновление оценок…</string>
+    <string name="ol_downloading_pack">Скачиваю оценки · %1$s МиБ</string>
+    <string name="ol_download_failed">Не удалось скачать или проверить пакет оценок. Предыдущий пакет сохранён.</string>
+    <string name="ol_pack_up_to_date">Оценки уже актуальны · %1$s</string>
+</resources>

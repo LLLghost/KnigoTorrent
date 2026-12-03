@@ -119,13 +119,7 @@ final class BackgroundRatings {
     }
 
     static void prioritize(Context context, CatalogSearch.Query query, String scopedSourceKey) {
-        boolean filtered = query != null && (!empty(query.text) || !empty(query.author) || !empty(query.language)
-                || !empty(query.genre) || !query.excluded.isEmpty() || query.media != 0);
-        priority = filtered ? new Priority(query, scopedSourceKey) : null;
-    }
-
-    private static boolean empty(String value) {
-        return value == null || value.trim().isEmpty();
+        priority = query == null ? null : new Priority(query, scopedSourceKey);
     }
 
     static void addListener(Runnable listener) {
@@ -136,7 +130,7 @@ final class BackgroundRatings {
         listeners.remove(listener);
     }
 
-    private static void scoresChanged() {
+    static void scoresChanged() {
         if (listeners.isEmpty()) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             for (Runnable listener : listeners) listener.run();
