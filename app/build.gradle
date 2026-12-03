@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ru.knigotor'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'ru.knigotor.ratings'
+        if (project.hasProperty('parallelInstall')) {
+            applicationIdSuffix (project.findProperty('parallelSuffix') ?: '.parallel')
+        }
+        manifestPlaceholders = [
+                launcherLabel: project.hasProperty('parallelInstall') ? 'Книготор 2.3.8' : '@string/app_name'
+        ]
+        minSdk 26
+        targetSdk 35
+        versionCode 16
+        versionName '2.3.8'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    def jlibtorrentVersion = '2.0.12.9'
+    implementation "com.frostwire:jlibtorrent:${jlibtorrentVersion}"
+    implementation "com.frostwire:jlibtorrent-android-arm64:${jlibtorrentVersion}"
+    implementation "com.frostwire:jlibtorrent-android-x86_64:${jlibtorrentVersion}"
+    implementation 'com.github.junrar:junrar:7.6.0'
+}

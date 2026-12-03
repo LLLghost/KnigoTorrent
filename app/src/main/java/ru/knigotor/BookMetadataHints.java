@@ -1,0 +1,58 @@
+package ru.knigotor;
+
+import ru.knigotor.core.Inpx;
+import ru.knigotor.core.SeriesOrder;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+final class BookMetadataHints {
+    private static final String FANTLAB = "https://fantlab.ru/work";
+    private static final List<String> TOLKIEN = Arrays.asList(
+            "Дж. Р. Р. Толкин", "Джон Рональд Руэл Толкин", "Джон Рональд Руэль Толкин",
+            "Джон Рональд Руэл Толкиен", "J. R. R. Tolkien", "John Ronald Reuel Tolkien");
+    // Individual works listed under the FantLab entry for The Lord of the Rings (work1693).
+    private static final List<BookMetadataHints> TOLKIEN_VOLUMES = Arrays.asList(
+            tolkien(1667, "Братство Кольца", "The Fellowship of the Ring", "Хранители", "Хранители Кольца",
+                    "Дружество кольца", "Содружество кольца", "Товарищество кольца"),
+            tolkien(1668, "Две твердыни", "The Two Towers", "Две башни", "Две крепости"),
+            tolkien(1669, "Возвращение Короля", "The Return of the King", "Возвращение Государя"));
+    private static final BookMetadataHints NONE =
+            new BookMetadataHints(Collections.emptyList(), Collections.emptyList(), "");
+
+    final List<String> titles;
+    final List<String> authors;
+    final String fantlabUrl;
+
+    private BookMetadataHints(List<String> titles, List<String> authors, String fantlabUrl) {
+        this.titles = titles;
+        this.authors = authors;
+        this.fantlabUrl = fantlabUrl;
+    }
+
+    static BookMetadataHints forBook(Inpx.Book book, String isbn) {
+        List<String> titles = SeriesOrder.onlineTitleAliases(book, isbn);
+        if (!titles.isEmpty()) {
+            return new BookMetadataHints(titles, SeriesOrder.authorAliases(book), SeriesOrder.fantlabWorkUrl(book, isbn));
+        }
+        WorkIdentity identity = WorkIdentity.of("", book);
+        if (identity.collection) return NONE;
+        if (book.authors.size() == 1) {
+            for (BookMetadataHints volume : TOLKIEN_VOLUMES) {
+                if (volume.titles.stream().noneMatch(alias -> identity.titleKey.equals(CatalogDb.normalize(alias)))) {
+                    continue;
+                }
+                for (String author : volume.authors) {
+                    if (MetadataNames.sameAuthors(book.authors, Collections.singletonList(author))) return volume;
+                }
+            }
+        }
+        return identity.title.equals(book.title) ? NONE
+                : new BookMetadataHints(Collections.singletonList(identity.title), Collections.emptyList(), "");
+    }
+
+    private static BookMetadataHints tolkien(int id, String... titles) {
+        return new BookMetadataHints(Arrays.asList(titles), TOLKIEN, FANTLAB + id);
+    }
+}

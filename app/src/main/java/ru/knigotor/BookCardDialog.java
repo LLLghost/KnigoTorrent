@@ -1,0 +1,1746 @@
+package ru.knigotor;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.AbsListView;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.PopupMenu;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import ru.knigotor.core.Inpx.Book;
+import ru.knigotor.core.SeriesOrder;
+
+import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+
+final class BookCardDialog {
+    private static final Pattern COLLECTION_NOTE = Pattern.compile(
+            "(?iu)\\s*(?:\\[сборник(?:\\s[^\\]]*)?\\]|\\(сборник(?:\\s[^)]*)?\\))\\s*$");
+    private static final Pattern SERIES_NOTE = Pattern.compile("(?iu)\\s*\\[[a-zа-яё]\\]\\s*$");
+    private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
+    private static final int HERO_RATING = 0xffeeca84;
+
+    interface SeriesLookup {
+        void load(Book book, Consumer<SeriesOrder.Result> onResult);
+    }
+
+    interface AnnotationLookup {
+        Runnable load(Book book, Consumer<String> progress, BiConsumer<String, String> onResult);
+    }
+
+    interface RatingLookup {
+        Runnable load(Book book, boolean fetch, BiConsumer<CatalogDb.Rating, String> onResult);
+    }
+
+    interface NumberEditor {
+        void save(Book book, BigDecimal number, Consumer<Boolean> onResult);
+    }
+
+    static final class DownloadChoice {
+        final String label;
+        final String extension;
+        final long bytes;
+        final Runnable action;
+
+        DownloadChoice(String label, Runnable action) {
+            this(label, formatName(label), 0, action);
+        }
+
+        DownloadChoice(String label, String extension, long bytes, Runnable action) {
+            this.label = label;
+            this.extension = extension == null ? "" : extension;
+            this.bytes = bytes;
+            this.action = action;
+        }
+
+        String displayFormat() {
+            return extension.matches("[a-zA-Z0-9]{2,8}")
+                    ? extension.toUpperCase(Locale.ROOT) : formatName(label);
+        }
+    }
+
+    interface SeriesChoices {
+        void load(Book book, Consumer<WorkChoices> complete);
+    }
+
+    static final class LanguageChoice {
+        final String language;
+        final List<DownloadChoice> text;
+        final DownloadChoice audio;
+        final Runnable openSaved;
+
+        LanguageChoice(String language, List<DownloadChoice> text, DownloadChoice audio, Runnable openSaved) {
+            this.language = language == null ? "" : language;
+            this.text = Collections.unmodifiableList(new ArrayList<>(text));
+            this.audio = audio;
+            this.openSaved = openSaved;
+        }
+
+        boolean downloadable() {
+            return !text.isEmpty() || audio != null;
+        }
+
+        String name() {
+            return FilterLabels.language(language);
+        }
+    }
+
+    static final class WorkChoices {
+        final String displayTitle;
+        final List<LanguageChoice> languages;
+        final String isbn;
+        final List<CollectionChoice> collections;
+        final String collectionContents;
+
+        WorkChoices(String displayTitle, List<LanguageChoice> languages, String isbn) {
+            this(displayTitle, languages, isbn, Collections.emptyList(), "");
+        }
+
+        WorkChoices(String displayTitle, List<LanguageChoice> languages, String isbn,
+                    List<CollectionChoice> collections, String collectionContents) {
+            this.displayTitle = displayTitle;
+            this.languages = Collections.unmodifiableList(new ArrayList<>(languages));
+            this.isbn = isbn;
+            this.collections = Collections.unmodifiableList(new ArrayList<>(collections));
+            this.collectionContents = collectionContents == null ? "" : collectionContents;
+        }
+    }
+
+    static final class CollectionChoice {
+        final String title;
+        final String contents;
+        final LanguageChoice choice;
+
+        CollectionChoice(String title, String contents, LanguageChoice choice) {
+            this.title = title;
+            this.contents = contents == null ? "" : contents;
+            this.choice = choice;
+        }
+
+        String label() {
+            return choice.name() + " · сборник «" + title + "»";
+        }
+    }
+
+    private interface Route {}
+
+    private static final class BookRoute implements Route {
+        final Book book;
+        WorkChoices choices;
+        String selectedLanguage;
+        boolean loadingChoices;
+        SeriesOrder.Result series;
+        String annotation;
+        String ratingFailure;
+        boolean seriesLoading;
+        boolean seriesRefreshPending;
+        boolean ratingCheckedOnline;
+        boolean ratingRetriedAfterDescription;
+        boolean descriptionOpen;
+        int scrollY;
+
+        BookRoute(Book book, WorkChoices choices) {
+            this.book = book;
+            this.choices = choices;
+        }
+
+        boolean collection() {
+            return !choices.collectionContents.isEmpty() || COLLECTION_NOTE.matcher(book.title).find()
+                    || (choices.displayTitle != null && COLLECTION_NOTE.matcher(choices.displayTitle).find())
+                    || (series != null && series.current != null
+                    && series.current.kind == SeriesOrder.Kind.COLLECTION);
+        }
+
+        String title() {
+            String localized = collection() ? "" : SeriesOrder.localizedBookTitle(book, choices.isbn);
+            return localized.isEmpty() ? catalogTitle() : localized;
+        }
+
+        String catalogTitle() {
+            String supplied = choices.displayTitle;
+            return cleanTitle(supplied == null || supplied.trim().isEmpty() ? book.title : supplied);
+        }
+
+        LanguageChoice language() {
+            if (choices.languages.size() == 1) return choices.languages.get(0);
+            for (LanguageChoice choice : choices.languages) {
+                if (choice.language.equals(selectedLanguage)) return choice;
+            }
+            return null;
+        }
+    }
+
+    private static final class SeriesRoute implements Route {
+        final BookRoute anchor;
+        int first;
+        int top;
+
+        SeriesRoute(BookRoute anchor) {
+            this.anchor = anchor;
+        }
+    }
+
+    private final Activity activity;
+    private final Appearance appearance;
+    private final SeriesLookup seriesLookup;
+    private final AnnotationLookup annotationLookup;
+    private final NumberEditor numberEditor;
+    private final RatingLookup ratingLookup;
+    private final Consumer<String> openAuthor;
+    private final BiConsumer<Book, MainActivity.Format> download;
+    private final boolean needsMetadata;
+    private final Runnable refreshMetadata;
+    private final ArrayDeque<Route> history = new ArrayDeque<>();
+    private Screen active;
+    private SeriesChoices seriesChoices;
+
+    BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
+                   AnnotationLookup annotationLookup, NumberEditor numberEditor, RatingLookup ratingLookup,
+                   Consumer<String> openAuthor, BiConsumer<Book, MainActivity.Format> download,
+                   boolean needsMetadata, Runnable refreshMetadata) {
+        this.activity = activity;
+        this.appearance = appearance;
+        this.seriesLookup = seriesLookup;
+        this.annotationLookup = annotationLookup;
+        this.numberEditor = numberEditor;
+        this.ratingLookup = ratingLookup;
+        this.openAuthor = openAuthor;
+        this.download = download;
+        this.needsMetadata = needsMetadata;
+        this.refreshMetadata = refreshMetadata;
+    }
+
+    void setSeriesChoices(SeriesChoices choices) {
+        seriesChoices = choices;
+    }
+
+    void show(Book anchor, WorkChoices choices) {
+        close();
+        reveal(new BookRoute(anchor, choices));
+    }
+
+    private WorkChoices singleBook(Book book) {
+        String format = BookMedia.extension(book.file);
+        List<DownloadChoice> text = new ArrayList<>();
+        DownloadChoice audio = null;
+        if (BookMedia.audio(book)) {
+            audio = new DownloadChoice("Аудиокнига", format, book.size,
+                    () -> download.accept(book, MainActivity.Format.ORIGINAL));
+        } else if (BookMedia.convertible(book)) {
+            text.add(new DownloadChoice("EPUB", "epub", 0, () -> download.accept(book, MainActivity.Format.EPUB)));
+            text.add(new DownloadChoice("FB2", "fb2", book.size, () -> download.accept(book, MainActivity.Format.FB2)));
+            text.add(new DownloadChoice("TXT", "txt", 0, () -> download.accept(book, MainActivity.Format.TXT)));
+        } else {
+            text.add(new DownloadChoice(format.isEmpty() ? "Исходный файл" : format.toUpperCase(Locale.ROOT),
+                    format, book.size, () -> download.accept(book, MainActivity.Format.ORIGINAL)));
+        }
+        return new WorkChoices(book.title, Collections.singletonList(new LanguageChoice(
+                book.language, text, audio, null)), "");
+    }
+
+    void close() {
+        history.clear();
+        dismissActive();
+    }
+
+    private void push(Route route) {
+        if (active != null) history.addLast(active.route);
+        reveal(route);
+    }
+
+    private void back() {
+        dismissActive();
+        if (!history.isEmpty()) reveal(history.removeLast());
+    }
+
+    private void dismissActive() {
+        Screen old = active;
+        active = null;
+        if (old != null) old.dismiss();
+    }
+
+    private void reveal(Route route) {
+        dismissActive();
+        Screen screen = route instanceof BookRoute
+                ? new Card((BookRoute) route) : new BookSeriesScreen((SeriesRoute) route);
+        active = screen;
+        screen.show();
+    }
+
+    private void follow(BookRoute anchor, Book to) {
+        if (anchor.book.sameBook(to)) {
+            if (active instanceof BookSeriesScreen) back();
+            return;
+        }
+        BookRoute route = new BookRoute(to, singleBook(to));
+        route.loadingChoices = seriesChoices != null;
+        push(route);
+        if (seriesChoices == null) return;
+        seriesChoices.load(to, choices -> {
+            route.loadingChoices = false;
+            if (choices != null && (!choices.languages.isEmpty() || !choices.collections.isEmpty())) {
+                route.choices = choices;
+            }
+            if (active instanceof Card && active.route == route) ((Card) active).renderChoices();
+        });
+    }
+
+    private void lookupSeries(BookRoute route, boolean refresh) {
+        if (route.seriesLoading) {
+            route.seriesRefreshPending |= refresh;
+            return;
+        }
+        if (!refresh && route.series != null) return;
+        route.seriesLoading = true;
+        seriesLookup.load(route.book, result -> {
+            route.seriesLoading = false;
+            if (result != null) route.series = result;
+            boolean visible = false;
+            if (active instanceof Card && active.route == route) {
+                Card card = (Card) active;
+                card.updateSeries();
+                card.updateChoiceLabels();
+                visible = true;
+            } else if (active instanceof BookSeriesScreen && ((BookSeriesScreen) active).anchor == route) {
+                BookSeriesScreen series = (BookSeriesScreen) active;
+                if (result == null) {
+                    series.setMessage("Не удалось загрузить серию.");
+                } else {
+                    series.render();
+                    series.restoreScroll();
+                }
+                visible = true;
+            }
+            boolean pending = route.seriesRefreshPending;
+            route.seriesRefreshPending = false;
+            if (pending && visible) lookupSeries(route, true);
+        });
+    }
+
+    private abstract class Screen {
+        final Route route;
+        final Dialog dialog;
+        final LinearLayout page;
+        Dialog child;
+
+        Screen(Route route) {
+            this.route = route;
+            dialog = new Dialog(activity, appearance.theme);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setCanceledOnTouchOutside(false);
+            page = column();
+            page.setBackgroundColor(appearance.background);
+            Window window = dialog.getWindow();
+            if (window != null) window.setBackgroundDrawable(new ColorDrawable(appearance.background));
+            if (Build.VERSION.SDK_INT >= 30 && window != null) {
+                window.setDecorFitsSystemWindows(false);
+                page.setOnApplyWindowInsetsListener((view, insets) -> {
+                    Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    view.setPadding(bounds.left, bounds.top, bounds.right, bounds.bottom);
+                    return insets;
+                });
+            }
+            dialog.setContentView(page);
+            dialog.setOnCancelListener(ignored -> {
+                if (active == this) back();
+            });
+        }
+
+        final void show() {
+            dialog.show();
+            Window window = dialog.getWindow();
+            if (window != null) window.setLayout(-1, -1);
+            start();
+        }
+
+        final void dismiss() {
+            stop();
+            if (child != null) child.dismiss();
+            dialog.dismiss();
+        }
+
+        final void showChild(Dialog child) {
+            if (this.child != null && this.child != child) this.child.dismiss();
+            this.child = child;
+            child.setOnDismissListener(ignored -> {
+                if (this.child == child) this.child = null;
+            });
+            child.show();
+        }
+
+        abstract void start();
+        abstract void stop();
+    }
+
+    private final class Card extends Screen {
+        final BookRoute bookRoute;
+        final Book book;
+        final ScrollView scroll;
+        final ImageView cover;
+        final TextView titleView;
+        final TextView media;
+        final TextView downloadButton;
+        final TextView otherFormats;
+        final TextView languages;
+        final TextView formats;
+        final LinearLayout collections;
+        final LinearLayout ratingButton;
+        final TextView ratingScore;
+        final TextView ratingSource;
+        final TextView ratingError;
+        final TextView seriesPosition;
+        final TextView seriesTitle;
+        final TextView next;
+        final LinearLayout annotationToggle;
+        final ImageView annotationArrow;
+        final LinearLayout annotationRow;
+        final TextView annotationText;
+        final TextView annotationAction;
+
+        BookCovers.Request coverRequest;
+        String coverTitle;
+        String coverIsbn;
+        Runnable cancelRating;
+        Runnable cancelAnnotation;
+        CatalogDb.Rating rating;
+        int coverGeneration;
+        int ratingGeneration;
+        int annotationGeneration;
+        boolean ratingLoading;
+
+        Card(BookRoute route) {
+            super(route);
+            bookRoute = route;
+            book = route.book;
+            page.addView(toolbar(""));
+
+            scroll = new ScrollView(activity);
+            scroll.setFillViewport(false);
+            scroll.setClipToPadding(false);
+            scroll.setPadding(dp(20), dp(5), dp(20), dp(24));
+            LinearLayout body = column();
+            scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+            page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+            LinearLayout hero = row();
+            hero.setGravity(Gravity.CENTER_VERTICAL);
+            hero.setBackground(appearance.hero(dp(23), dp(1)));
+            hero.setPadding(dp(17), dp(16), dp(17), dp(16));
+            cover = cover();
+            cover.setBackground(shape(appearance.heroEnd, 8, appearance.heroLine));
+            LinearLayout.LayoutParams imageSpace = new LinearLayout.LayoutParams(dp(94), dp(132));
+            imageSpace.setMarginEnd(dp(16));
+            hero.addView(cover, imageSpace);
+
+            LinearLayout identity = column();
+            titleView = headline("", 29, appearance.heroInk);
+            titleView.setLetterSpacing(-0.035f);
+            identity.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+            if (!book.authors.isEmpty()) {
+                TextView authors = label(String.join(", ", book.authors), 14, appearance.heroInk, true);
+                authors.setMinHeight(dp(48));
+                authors.setGravity(Gravity.CENTER_VERTICAL);
+                authors.setContentDescription("Книги автора " + String.join(", ", book.authors));
+                action(authors, 10, this::chooseAuthor);
+                identity.addView(authors, new LinearLayout.LayoutParams(-1, -2));
+            }
+            media = label("", 13, appearance.heroMuted, false);
+            identity.addView(media, new LinearLayout.LayoutParams(-1, -2));
+            ratingButton = column();
+            ratingButton.setMinimumHeight(dp(48));
+            ratingButton.setGravity(Gravity.CENTER_VERTICAL);
+            ratingScore = label("Проверяю оценку…", 13, HERO_RATING, true);
+            ratingScore.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            ratingSource = label("", 12, appearance.heroMuted, false);
+            ratingSource.setVisibility(View.GONE);
+            ratingButton.addView(ratingScore);
+            ratingButton.addView(ratingSource);
+            action(ratingButton, 9, () -> loadRating(true));
+            add(identity, ratingButton, 5);
+            ratingError = label("", 12, appearance.heroMuted, false);
+            ratingError.setVisibility(View.GONE);
+            identity.addView(ratingError);
+            hero.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+            body.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+            downloadButton = label("", 16, appearance.buttonInk, true);
+            downloadButton.setGravity(Gravity.CENTER);
+            downloadButton.setPadding(dp(14), dp(10), dp(14), dp(10));
+            downloadButton.setMinHeight(dp(50));
+            downloadButton.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.buttonRipple),
+                    shape(appearance.accent, 18, 0), null));
+            downloadButton.setFocusable(true);
+            downloadButton.setOnClickListener(view -> {
+                if (bookRoute.loadingChoices) return;
+                LanguageChoice selected = bookRoute.language();
+                if (selected != null && selected.openSaved != null) selected.openSaved.run();
+                else download();
+            });
+            LinearLayout actions = row();
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+            actions.addView(downloadButton, new LinearLayout.LayoutParams(0, -2, 1));
+            otherFormats = label("Форматы", 14, appearance.accent, true);
+            otherFormats.setGravity(Gravity.CENTER);
+            otherFormats.setMinHeight(dp(48));
+            otherFormats.setPadding(dp(12), 0, dp(7), 0);
+            action(otherFormats, 12, this::download);
+            LinearLayout.LayoutParams secondary = new LinearLayout.LayoutParams(-2, -2);
+            secondary.setMarginStart(dp(8));
+            actions.addView(otherFormats, secondary);
+            add(body, actions, 14);
+
+            LinearLayout facts = row();
+            facts.setBaselineAligned(false);
+            languages = fact(facts, "Языки", "", 0);
+            View languageCell = (View) languages.getParent();
+            languageCell.setForeground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
+                    shape(Color.WHITE, 14, 0)));
+            languageCell.setOnClickListener(view -> {
+                if (bookRoute.choices.collections.isEmpty()) chooseLanguage(null);
+                else chooseEdition();
+            });
+            fact(facts, "Жанр", primaryGenre(book.genre), 8);
+            formats = fact(facts, "Форматы", "", 8);
+            add(body, facts, 16);
+
+            LinearLayout sections = column();
+            add(body, sections, 17);
+            collections = column();
+            sections.addView(collections, new LinearLayout.LayoutParams(-1, -2));
+            boolean hasSeries = !book.series.isEmpty() || SeriesOrder.isKnownSeries(book);
+            LinearLayout seriesLine = row();
+            seriesLine.setGravity(Gravity.CENTER_VERTICAL);
+            seriesLine.setMinimumHeight(dp(62));
+            seriesLine.setPadding(dp(2), dp(10), dp(5), dp(10));
+            LinearLayout seriesCopy = column();
+            seriesPosition = label("Серия", 13, appearance.muted, false);
+            seriesTitle = label("", 16, appearance.ink, true);
+            next = label("", 13, appearance.accent, false);
+            next.setVisibility(View.GONE);
+            seriesCopy.addView(seriesPosition);
+            add(seriesCopy, seriesTitle, 4);
+            add(seriesCopy, next, 2);
+            seriesLine.addView(seriesCopy, new LinearLayout.LayoutParams(0, -2, 1));
+            seriesLine.addView(symbol(R.drawable.ic_ui_next, appearance.ink));
+            action(seriesLine, 8, () -> push(new SeriesRoute(bookRoute)));
+            if (hasSeries) {
+                divider(sections);
+                sections.addView(seriesLine, new LinearLayout.LayoutParams(-1, -2));
+            }
+
+            annotationToggle = row();
+            LinearLayout disclosure = annotationToggle;
+            disclosure.setGravity(Gravity.CENTER_VERTICAL);
+            disclosure.setMinimumHeight(dp(52));
+            disclosure.setPadding(dp(2), dp(6), dp(5), dp(6));
+            disclosure.addView(label("Описание", 16, appearance.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
+            annotationArrow = symbol(R.drawable.ic_ui_next, appearance.ink);
+            disclosure.addView(annotationArrow);
+            action(disclosure, 8, () -> toggleDescription(disclosure));
+            annotationRow = row();
+            annotationRow.setGravity(Gravity.CENTER_VERTICAL);
+            annotationRow.setPadding(dp(2), 0, 0, dp(9));
+            annotationText = label("", 14, appearance.ink, false);
+            annotationText.setLineSpacing(dp(4), 1);
+            annotationRow.addView(annotationText, new LinearLayout.LayoutParams(0, -2, 1));
+            annotationAction = label("", 13, appearance.accent, true);
+            annotationAction.setGravity(Gravity.CENTER);
+            annotationAction.setMinHeight(dp(48));
+            annotationAction.setPadding(dp(12), 0, dp(3), 0);
+            annotationRow.addView(annotationAction, new LinearLayout.LayoutParams(-2, -2));
+            divider(sections);
+            sections.addView(disclosure, new LinearLayout.LayoutParams(-1, -2));
+            sections.addView(annotationRow, new LinearLayout.LayoutParams(-1, -2));
+            openDescriptionState(disclosure);
+            updateChoiceLabels();
+            updateSeries();
+        }
+
+        @Override void start() {
+            loadRating(false);
+            loadCover();
+            if (bookRoute.series == null && hasSeries()) {
+                scroll.postDelayed(() -> {
+                    if (active == this) lookupSeries(bookRoute, false);
+                }, 160);
+            }
+            if (bookRoute.descriptionOpen) {
+                if (bookRoute.annotation != null) showAnnotation(null);
+                else loadAnnotation();
+            }
+            if (bookRoute.scrollY > 0) scroll.post(() -> scroll.scrollTo(0, bookRoute.scrollY));
+        }
+
+        @Override void stop() {
+            bookRoute.scrollY = scroll.getScrollY();
+            stopAnnotation();
+            stopRating();
+            coverGeneration++;
+            if (coverRequest != null) coverRequest.cancel();
+        }
+
+        void renderChoices() {
+            updateChoiceLabels();
+            loadCover();
+        }
+
+        private void updateChoiceLabels() {
+            titleView.setText(bookRoute.title());
+            LanguageChoice selected = bookRoute.loadingChoices ? null : bookRoute.language();
+            List<String> metadata = new ArrayList<>();
+            if (bookRoute.collection()) metadata.add("Сборник");
+            if (selected != null && selected.audio != null) {
+                metadata.add(selected.text.isEmpty() ? "Аудиокнига" : "Текст и аудио");
+            }
+            media.setText(String.join(" · ", metadata));
+            media.setVisibility(metadata.isEmpty() ? View.GONE : View.VISIBLE);
+
+            boolean saved = selected != null && selected.openSaved != null;
+            boolean downloadable = selected != null && selected.downloadable();
+            boolean hasLanguages = !bookRoute.choices.languages.isEmpty() && !bookRoute.loadingChoices;
+            boolean hasCollections = !bookRoute.choices.collections.isEmpty() && !bookRoute.loadingChoices;
+            String downloadLabel = bookRoute.collection() ? "Скачать сборник" : "Скачать";
+            String buttonLabel = saved ? "Открыть" : "↓  " + downloadLabel;
+            String buttonDescription = downloadLabel;
+            if (saved) {
+                buttonDescription = bookRoute.collection() ? "Открыть сохранённый сборник" : "Открыть сохранённую книгу";
+            }
+            if (bookRoute.loadingChoices) {
+                buttonLabel = "Загружаю варианты…";
+                buttonDescription = buttonLabel;
+            } else if (selected != null && (saved || !hasCollections)) {
+                buttonDescription += ", " + selected.name();
+            }
+            downloadButton.setText(buttonLabel);
+            downloadButton.setEnabled(hasCollections || (hasLanguages && (selected == null || saved || downloadable)));
+            downloadButton.setContentDescription(buttonDescription);
+            otherFormats.setVisibility(saved && (downloadable || hasCollections) ? View.VISIBLE : View.GONE);
+            updateLanguageFact(selected);
+            if (selected != null) formats.setText(downloadFormats(selected));
+            else if (hasCollections) formats.setText("Выбери издание");
+            else formats.setText(hasLanguages ? "Выбери язык" : "—");
+            updateCollections();
+        }
+
+        private void updateLanguageFact(LanguageChoice selected) {
+            Set<String> names = new LinkedHashSet<>();
+            List<LanguageChoice> choices = bookRoute.choices.languages;
+            boolean selectable = !bookRoute.loadingChoices
+                    && choices.size() + bookRoute.choices.collections.size() > 1;
+            if (!bookRoute.loadingChoices) {
+                for (LanguageChoice choice : choices) {
+                    names.add(choice.name() + (choice == selected && choices.size() > 1 ? " ✓" : ""));
+                }
+                for (CollectionChoice collection : bookRoute.choices.collections) {
+                    names.add(collection.choice.name() + " (в сборнике)");
+                }
+            }
+            String label = names.isEmpty() ? "—" : String.join(" · ", names);
+            languages.setText(label);
+            View cell = (View) languages.getParent();
+            cell.setClickable(selectable);
+            cell.setFocusable(selectable);
+            String action = bookRoute.choices.collections.isEmpty() ? "Выбрать язык" : "Выбрать издание";
+            cell.setContentDescription(selectable ? action + ". " + label : null);
+        }
+
+        private void updateCollections() {
+            collections.removeAllViews();
+            if (bookRoute.loadingChoices) return;
+            if (!bookRoute.choices.collectionContents.isEmpty()) {
+                divider(collections);
+                addCollectionHeading("Содержание сборника");
+                TextView contents = label(bookRoute.choices.collectionContents, 14, appearance.muted, false);
+                contents.setPadding(dp(2), dp(5), dp(5), dp(12));
+                collections.addView(contents, new LinearLayout.LayoutParams(-1, -2));
+            }
+            if (bookRoute.choices.collections.isEmpty()) return;
+            divider(collections);
+            addCollectionHeading("В сборниках");
+            for (CollectionChoice edition : bookRoute.choices.collections) {
+                LinearLayout line = row();
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.setMinimumHeight(dp(60));
+                line.setPadding(dp(2), dp(7), dp(5), dp(9));
+                LinearLayout copy = column();
+                copy.addView(label(edition.title, 15, appearance.ink, true));
+                String detail = edition.choice.name()
+                        + (edition.contents.isEmpty() ? "" : " · " + edition.contents);
+                add(copy, label(detail, 13, appearance.muted, false), 3);
+                line.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+                line.addView(symbol(R.drawable.ic_ui_next, appearance.ink));
+                action(line, 8, () -> showFormats(edition.choice, edition));
+                collections.addView(line, new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+
+        private void addCollectionHeading(String title) {
+            TextView heading = label(title, 16, appearance.ink, true);
+            heading.setPadding(dp(2), dp(9), 0, dp(4));
+            accessibilityHeading(heading);
+            collections.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        private String downloadFormats(LanguageChoice selected) {
+            Set<String> available = new LinkedHashSet<>();
+            for (DownloadChoice choice : selected.text) available.add(choice.displayFormat());
+            if (selected.audio != null) {
+                String audio = selected.audio.extension;
+                available.add(audio.isEmpty() ? "Аудио" : audio.toUpperCase(Locale.ROOT));
+            }
+            available.remove("");
+            return available.isEmpty() ? "—" : String.join(" · ", available);
+        }
+
+        private void loadCover() {
+            String title = bookRoute.collection() ? book.title : bookRoute.catalogTitle();
+            String isbn = bookRoute.choices.isbn == null ? "" : bookRoute.choices.isbn;
+            if (title.equals(coverTitle) && isbn.equals(coverIsbn)) return;
+            coverTitle = title;
+            coverIsbn = isbn;
+            if (coverRequest != null) coverRequest.cancel();
+            cover.setImageDrawable(null);
+            int request = ++coverGeneration;
+            BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
+            coverRequest = BookCovers.get(activity).load(title, book.author, isbn, book.language,
+                    hints.titles, hints.authors, hints.fantlabUrl, true, bitmap -> {
+                        if (active == this && request == coverGeneration && bitmap != null) cover.setImageBitmap(bitmap);
+                    });
+        }
+
+        private void chooseAuthor() {
+            if (book.authors.size() == 1) {
+                openAuthor(book.authors.get(0));
+                return;
+            }
+            String[] authors = book.authors.toArray(new String[0]);
+            showChild(new AlertDialog.Builder(activity).setTitle("Книги автора")
+                    .setItems(authors, (picker, choice) -> openAuthor(authors[choice]))
+                    .setNegativeButton("Отмена", null).create());
+        }
+
+        private void openAuthor(String author) {
+            if (active != this) return;
+            close();
+            openAuthor.accept(author);
+        }
+
+        private void chooseLanguage(Runnable afterSelection) {
+            List<LanguageChoice> choices = bookRoute.choices.languages;
+            if (bookRoute.loadingChoices || choices.size() < 2 || active != this) return;
+            String[] names = new String[choices.size()];
+            for (int index = 0; index < choices.size(); index++) {
+                names[index] = choices.get(index).name();
+            }
+            showChild(new AlertDialog.Builder(activity).setTitle("Язык скачивания")
+                    .setSingleChoiceItems(names, choices.indexOf(bookRoute.language()), (picker, index) -> {
+                        picker.dismiss();
+                        if (active != this) return;
+                        bookRoute.selectedLanguage = choices.get(index).language;
+                        updateChoiceLabels();
+                        if (afterSelection != null) afterSelection.run();
+                    }).setNegativeButton("Отмена", null).create());
+        }
+
+        private void download() {
+            if (bookRoute.loadingChoices || active != this) return;
+            if (!bookRoute.choices.collections.isEmpty()) {
+                chooseEdition();
+                return;
+            }
+            LanguageChoice selected = bookRoute.language();
+            if (selected == null) {
+                chooseLanguage(() -> showFormats(bookRoute.language(), null));
+                return;
+            }
+            showFormats(selected, null);
+        }
+
+        private void chooseEdition() {
+            if (bookRoute.loadingChoices || active != this) return;
+            List<LanguageChoice> languages = bookRoute.choices.languages;
+            List<CollectionChoice> editions = bookRoute.choices.collections;
+            List<String> labels = new ArrayList<>(languages.size() + editions.size());
+            for (LanguageChoice language : languages) labels.add(language.name() + " · отдельная книга");
+            for (CollectionChoice edition : editions) {
+                labels.add(edition.contents.isEmpty() ? edition.label() : edition.label() + "\n" + edition.contents);
+            }
+            showChild(new AlertDialog.Builder(activity).setTitle("Издание для скачивания")
+                    .setItems(labels.toArray(new String[0]), (picker, index) -> {
+                        if (active != this) return;
+                        if (index >= languages.size()) {
+                            CollectionChoice edition = editions.get(index - languages.size());
+                            showFormats(edition.choice, edition);
+                        } else {
+                            LanguageChoice language = languages.get(index);
+                            bookRoute.selectedLanguage = language.language;
+                            updateChoiceLabels();
+                            showFormats(language, null);
+                        }
+                    }).setNegativeButton("Отмена", null).create());
+        }
+
+        private void showFormats(LanguageChoice selected, CollectionChoice edition) {
+            if (active != this || selected == null || (!selected.downloadable() && selected.openSaved == null)) {
+                return;
+            }
+            boolean collection = edition != null || bookRoute.collection();
+            List<DownloadChoice> text = new ArrayList<>(selected.text);
+            text.sort((left, right) -> Boolean.compare(!"EPUB".equals(left.displayFormat()),
+                    !"EPUB".equals(right.displayFormat())));
+            Dialog sheet = new Dialog(activity, appearance.theme);
+            sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            sheet.setCanceledOnTouchOutside(true);
+            LinearLayout panel = column();
+            GradientDrawable panelBackground = shape(appearance.card, 0, appearance.surfaceOutline);
+            float round = dp(26);
+            panelBackground.setCornerRadii(new float[]{round, round, round, round, 0, 0, 0, 0});
+            panel.setBackground(panelBackground);
+            panel.setPadding(dp(20), dp(10), dp(20), dp(14));
+
+            View handle = new View(activity);
+            handle.setBackground(shape(appearance.outline, 4, 0));
+            LinearLayout.LayoutParams grip = new LinearLayout.LayoutParams(dp(31), dp(4));
+            grip.gravity = Gravity.CENTER_HORIZONTAL;
+            panel.addView(handle, grip);
+
+            LinearLayout heading = row();
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            heading.addView(headline(collection ? "Скачать сборник" : "Скачать", 25, appearance.ink),
+                    new LinearLayout.LayoutParams(0, -2, 1));
+            heading.addView(icon(R.drawable.ic_ui_close, "Закрыть", sheet::dismiss, true),
+                    new LinearLayout.LayoutParams(dp(48), dp(48)));
+            add(panel, heading, 8);
+
+            ScrollView content = new SheetScrollView();
+            LinearLayout fileList = column();
+            String title = edition == null ? bookRoute.title() : edition.title;
+            fileList.addView(label(title, 14, appearance.muted, false));
+            boolean multiple = bookRoute.choices.languages.size() + bookRoute.choices.collections.size() > 1;
+            TextView selectedLanguage = label(selected.name(), 14, multiple ? appearance.accent : appearance.ink, true);
+            selectedLanguage.setGravity(Gravity.CENTER_VERTICAL);
+            if (multiple) {
+                selectedLanguage.setMinHeight(dp(48));
+                boolean hasCollections = !bookRoute.choices.collections.isEmpty();
+                selectedLanguage.setContentDescription("Язык скачивания. " + selected.name()
+                        + (hasCollections ? ". Изменить издание" : ". Изменить язык"));
+                action(selectedLanguage, 8, () -> {
+                    if (hasCollections) chooseEdition();
+                    else chooseLanguage(() -> showFormats(bookRoute.language(), null));
+                });
+            }
+            add(fileList, selectedLanguage, 4);
+            if (collection) {
+                add(fileList, label("Скачивается весь сборник", 13, appearance.muted, false), 2);
+                String contents = edition == null ? bookRoute.choices.collectionContents : edition.contents;
+                if (!contents.isEmpty()) add(fileList, label(contents, 13, appearance.muted, false), 4);
+                if (edition != null && selected.openSaved != null) {
+                    TextView open = label("Открыть сохранённый сборник", 15, appearance.accent, true);
+                    open.setGravity(Gravity.CENTER_VERTICAL);
+                    open.setMinHeight(dp(48));
+                    action(open, 8, () -> {
+                        sheet.dismiss();
+                        selected.openSaved.run();
+                    });
+                    add(fileList, open, 9);
+                }
+            }
+            if (!text.isEmpty()) addChoiceGroup(fileList, "Текст", text);
+            if (selected.audio != null) addChoiceGroup(fileList, "Аудио", Collections.singletonList(selected.audio));
+            content.addView(fileList, new ScrollView.LayoutParams(-1, -2));
+            add(panel, content, 6);
+
+            Window window = sheet.getWindow();
+            if (window == null) return;
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.6f);
+            window.setGravity(Gravity.BOTTOM);
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                panel.setOnApplyWindowInsetsListener((view, insets) -> {
+                    Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    view.setPadding(dp(20) + bounds.left, dp(10), dp(20) + bounds.right, dp(14) + bounds.bottom);
+                    return insets;
+                });
+            }
+            sheet.setContentView(panel);
+            showChild(sheet);
+            window.setLayout(-1, -2);
+        }
+
+        private void addChoiceGroup(LinearLayout content, String name, List<DownloadChoice> choices) {
+            TextView title = label(name, 13, appearance.muted, true);
+            accessibilityHeading(title);
+            add(content, title, 13);
+            for (int index = 0; index < choices.size(); index++) {
+                if (index > 0) divider(content);
+                DownloadChoice choice = choices.get(index);
+                LinearLayout line = row();
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.setMinimumHeight(dp(58));
+                line.setPadding(dp(5), dp(7), dp(7), dp(7));
+                LinearLayout copy = column();
+                String format = choice.displayFormat();
+                copy.addView(label(format.isEmpty() ? choice.label : format, 15, appearance.ink, true));
+                if (choice.bytes > 0) add(copy, label(sizeLabel(choice.bytes), 13, appearance.muted, false), 2);
+                line.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+                line.addView(marker("↓", 21, appearance.accent));
+                action(line, 8, () -> choose(choice));
+                content.addView(line, new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+
+        private void choose(DownloadChoice choice) {
+            if (active != this) return;
+            close();
+            choice.action.run();
+        }
+
+        private boolean hasSeries() {
+            return !book.series.isEmpty() || SeriesOrder.isKnownSeries(book);
+        }
+
+        private void updateSeries() {
+            SeriesOrder.Result result = bookRoute.series;
+            seriesTitle.setText(seriesTitle(book, result));
+            BigDecimal position = bookRoute.collection() ? null : book.seriesPosition;
+            if (result != null && result.current != null) {
+                position = result.current.kind == SeriesOrder.Kind.BOOK ? result.current.position : null;
+            }
+            seriesPosition.setText(position == null ? "Серия" : "Серия · книга " + displayNumber(position));
+            String value = result == null || result.next == null ? "" : "Далее · " + result.next.title;
+            next.setText(value);
+            next.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        private void toggleDescription(View toggle) {
+            bookRoute.descriptionOpen = !bookRoute.descriptionOpen;
+            openDescriptionState(toggle);
+            if (!bookRoute.descriptionOpen) stopAnnotation();
+            else if (bookRoute.annotation == null) loadAnnotation();
+            else showAnnotation(null);
+        }
+
+        private void openDescriptionState(View toggle) {
+            boolean open = bookRoute.descriptionOpen;
+            toggle.setContentDescription(open ? "Описание, развёрнуто" : "Описание, свёрнуто");
+            annotationArrow.setRotation(open ? 90 : 0);
+            annotationRow.setVisibility(open ? View.VISIBLE : View.GONE);
+        }
+
+        private void loadAnnotation() {
+            stopAnnotation();
+            int generation = ++annotationGeneration;
+            annotationText.setTextIsSelectable(false);
+            annotationText.setTextColor(appearance.muted);
+            annotationText.setText("Ищу описание…");
+            annotationAction.setVisibility(View.VISIBLE);
+            annotationAction.setText("Отменить");
+            action(annotationAction, 8, () -> {
+                stopAnnotation();
+                showAnnotation("Загрузка описания отменена.");
+            });
+            cancelAnnotation = annotationLookup.load(book, phase -> {
+                if (active != this || generation != annotationGeneration || phase == null) return;
+                switch (phase) {
+                    case "Ищу описание…":
+                    case "Загружаю описание…":
+                    case "Читаю описание…":
+                    case "Жду источник описания…":
+                        annotationText.setText(phase);
+                        break;
+                    default:
+                        break;
+                }
+            }, (value, error) -> {
+                if (active != this || generation != annotationGeneration) return;
+                cancelAnnotation = null;
+                bookRoute.annotation = value;
+                showAnnotation(error);
+                if (value != null) {
+                    recheckRatingAfterDescription();
+                    if (hasSeries()) lookupSeries(bookRoute, true);
+                }
+            });
+        }
+
+        private void showAnnotation(String error) {
+            String value = bookRoute.annotation;
+            boolean present = value != null && !value.isEmpty();
+            boolean retry = value == null;
+            annotationText.setTextIsSelectable(present);
+            annotationText.setTextColor(present ? appearance.ink : appearance.muted);
+            annotationText.setText(present ? value : retry
+                    ? error == null ? "Не удалось получить описание." : error : "Описание не найдено.");
+            annotationAction.setVisibility(retry ? View.VISIBLE : View.GONE);
+            if (retry) {
+                annotationAction.setText("Повторить");
+                action(annotationAction, 8, this::loadAnnotation);
+            }
+        }
+
+        private void stopAnnotation() {
+            annotationGeneration++;
+            if (cancelAnnotation != null) cancelAnnotation.run();
+            cancelAnnotation = null;
+        }
+
+        private void loadRating(boolean fetch) {
+            if (ratingLoading) return;
+            ratingLoading = true;
+            int request = ++ratingGeneration;
+            String progress = fetch ? "Ищу оценку…" : "Проверяю оценку…";
+            ratingButton.setEnabled(false);
+            ratingButton.setContentDescription(progress);
+            ratingScore.setText(progress);
+            ratingSource.setVisibility(View.GONE);
+            ratingError.setVisibility(View.GONE);
+            Runnable cancellation = ratingLookup.load(book, fetch, (value, error) -> {
+                if (active != this || request != ratingGeneration) return;
+                ratingLoading = false;
+                cancelRating = null;
+                rating = value;
+                if (fetch) {
+                    bookRoute.ratingCheckedOnline = true;
+                    bookRoute.ratingFailure = error;
+                } else if (value == null && error == null && !bookRoute.ratingCheckedOnline
+                        && mayFindRating()) {
+                    loadRating(true);
+                    return;
+                }
+                boolean missing = value == null || value.score == null;
+                String failure = error == null && !fetch && missing ? bookRoute.ratingFailure : error;
+                renderRating(failure);
+                recheckRatingAfterDescription();
+            });
+            if (request == ratingGeneration && ratingLoading) cancelRating = cancellation;
+        }
+
+        private boolean mayFindRating() {
+            return !book.author.trim().isEmpty()
+                    || (bookRoute.choices.isbn != null && !bookRoute.choices.isbn.trim().isEmpty());
+        }
+
+        private void recheckRatingAfterDescription() {
+            if (ratingLoading || bookRoute.annotation == null || bookRoute.ratingRetriedAfterDescription) return;
+            if (rating != null && "edition".equals(rating.provider)) {
+                bookRoute.ratingRetriedAfterDescription = true;
+                loadRating(true);
+            }
+        }
+
+        private void renderRating(String error) {
+            CatalogDb.Rating value = rating;
+            String caption = error;
+            ratingButton.setEnabled(true);
+            ratingSource.setVisibility(View.GONE);
+            if (value != null && value.score != null) {
+                boolean openLibrary = isOpenLibrary(value);
+                ratingScore.setText("★ " + ratingScore(value, openLibrary) + " ↗");
+                ratingSource.setText(provider(value) + " · " + voteCount(value.votes));
+                ratingSource.setVisibility(View.VISIBLE);
+                ratingButton.setContentDescription(ratingLabel(value));
+                ratingButton.setOnClickListener(view -> openRatingSource(activity, value));
+            } else {
+                String name;
+                boolean clarify = error == null && value != null && "edition".equals(value.provider)
+                        && bookRoute.annotation == null;
+                boolean retry = true;
+                if (error != null) {
+                    name = "Оценка недоступна";
+                } else if (value == null && !bookRoute.ratingCheckedOnline) {
+                    name = "Найти оценку";
+                    retry = false;
+                } else if (value != null && "edition".equals(value.provider)) {
+                    name = clarify ? "Уточнить издание" : "Оценка издания не найдена";
+                    if (clarify) {
+                        caption = "Нужны данные из описания.";
+                        retry = false;
+                    }
+                } else if (value != null && "collection".equals(value.provider)) {
+                    name = "Оценка сборника не найдена";
+                } else {
+                    name = "Оценка не найдена";
+                }
+                ratingScore.setText(name);
+                ratingButton.setOnClickListener(view -> {
+                    if (!clarify) loadRating(true);
+                    else if (!bookRoute.descriptionOpen) toggleDescription(annotationToggle);
+                    else if (cancelAnnotation == null) loadAnnotation();
+                });
+                if (retry) ratingSource.setText("Повторить");
+                ratingSource.setVisibility(retry ? View.VISIBLE : View.GONE);
+                ratingButton.setContentDescription(retry ? name + ". Повторить поиск" : name);
+            }
+            ratingError.setText(caption);
+            ratingError.setVisibility(caption == null ? View.GONE : View.VISIBLE);
+        }
+
+        private void stopRating() {
+            ratingGeneration++;
+            ratingLoading = false;
+            if (cancelRating != null) cancelRating.run();
+            cancelRating = null;
+        }
+    }
+
+    private final class BookSeriesScreen extends Screen {
+        final SeriesRoute seriesRoute;
+        final BookRoute anchor;
+        final ListView list;
+        final SeriesAdapter adapter;
+        final LinearLayout heading;
+        final TextView title;
+        final TextView subtitle;
+        final TextView message;
+        final TextView menuButton;
+        final FrameLayout stack;
+        final List<BookCovers.Request> coverRequests = new ArrayList<>();
+        PopupMenu actions;
+
+        BookSeriesScreen(SeriesRoute route) {
+            super(route);
+            seriesRoute = route;
+            anchor = route.anchor;
+            LinearLayout toolbar = toolbar("Серия");
+            menuButton = label("⋮", 23, appearance.accent, true);
+            menuButton.setGravity(Gravity.CENTER);
+            menuButton.setContentDescription("Действия с серией");
+            action(menuButton, 15, this::showActions);
+            toolbar.addView(menuButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            page.addView(toolbar);
+
+            list = new ListView(activity);
+            list.setDivider(null);
+            list.setPadding(dp(20), dp(5), dp(20), dp(20));
+            list.setClipToPadding(false);
+            list.setDrawSelectorOnTop(true);
+            heading = column();
+            LinearLayout hero = row();
+            hero.setMinimumHeight(dp(114));
+            hero.setGravity(Gravity.CENTER_VERTICAL);
+            hero.setPadding(dp(16), dp(16), dp(13), dp(16));
+            hero.setBackground(shape(appearance.card, 22, appearance.surfaceOutline));
+            LinearLayout names = column();
+            title = headline(seriesTitle(anchor.book, anchor.series), 29, appearance.ink);
+            names.addView(title);
+            subtitle = label("", 13, appearance.muted, false);
+            add(names, subtitle, 6);
+            hero.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+            stack = new FrameLayout(activity);
+            stack.setVisibility(View.GONE);
+            stack.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            LinearLayout.LayoutParams art = new LinearLayout.LayoutParams(dp(98), dp(81));
+            art.setMarginStart(dp(8));
+            hero.addView(stack, art);
+            heading.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+            message = label("", 13, appearance.muted, false);
+            add(heading, message, 8);
+            heading.addView(new View(activity), new LinearLayout.LayoutParams(-1, dp(12)));
+            list.addHeaderView(heading, null, false);
+            adapter = new SeriesAdapter();
+            list.setAdapter(adapter);
+            list.setRecyclerListener(view -> {
+                if (view.getTag() instanceof SeriesCell) ((SeriesCell) view.getTag()).cancel();
+            });
+            list.setOnItemClickListener((parent, view, position, id) -> {
+                int row = position - list.getHeaderViewsCount();
+                if (row < 0 || row >= adapter.getCount()) return;
+                SeriesOrder.Group group = adapter.getItem(row).group;
+                if (group != null) follow(anchor, group.primary);
+            });
+            page.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
+
+        @Override void start() {
+            if (anchor.series != null) render();
+            else {
+                setMessage("Загружаю серию…");
+                lookupSeries(anchor, false);
+            }
+            restoreScroll();
+        }
+
+        @Override void stop() {
+            seriesRoute.first = list.getFirstVisiblePosition();
+            View first = list.getChildAt(0);
+            seriesRoute.top = first == null ? 0 : first.getTop() - list.getPaddingTop();
+            clearStack();
+            for (int index = 0; index < list.getChildCount(); index++) {
+                Object tag = list.getChildAt(index).getTag();
+                if (tag instanceof SeriesCell) ((SeriesCell) tag).cancel();
+            }
+            if (actions != null) actions.dismiss();
+        }
+
+        private void restoreScroll() {
+            if (seriesRoute.first != 0 || seriesRoute.top != 0) {
+                list.setSelectionFromTop(seriesRoute.first, seriesRoute.top);
+            }
+        }
+
+        private void refresh() {
+            if (anchor.series == null) setMessage("Загружаю серию…");
+            lookupSeries(anchor, true);
+        }
+
+        private void render() {
+            SeriesOrder.Result result = anchor.series;
+            int count = result.numbered.size() + result.unnumbered.size();
+            title.setText(seriesTitle(anchor.book, result));
+            String author = anchor.book.author;
+            String countLabel = NumberFormat.getIntegerInstance(RUSSIAN).format(count) + " "
+                    + plural(count, "книга", "книги", "книг");
+            subtitle.setText(author.isEmpty() ? countLabel : author + " · " + countLabel);
+            SeriesOrder.Group current = result.current;
+            boolean currentBook = current != null && current.kind == SeriesOrder.Kind.BOOK;
+            menuButton.setVisibility(currentBook || needsMetadata ? View.VISIBLE : View.GONE);
+            if (count == 0) {
+                setMessage("Книги серии не найдены.");
+            } else if (currentBook && current.ambiguousEdition && current.position == null) {
+                setMessage("Номер этого издания не подтверждён.");
+            } else setMessage(null);
+            adapter.show(result);
+            renderStack(result);
+        }
+
+        private void setMessage(String value) {
+            message.setText(value);
+            message.setVisibility(value == null ? View.GONE : View.VISIBLE);
+        }
+
+        private void clearStack() {
+            for (BookCovers.Request request : coverRequests) request.cancel();
+            coverRequests.clear();
+        }
+
+        private void renderStack(SeriesOrder.Result result) {
+            clearStack();
+            stack.removeAllViews();
+            List<SeriesOrder.Group> groups = new ArrayList<>(2);
+            addToStack(groups, result.numbered);
+            addToStack(groups, result.unnumbered);
+            stack.setVisibility(groups.isEmpty() ? View.GONE : View.VISIBLE);
+            for (int i = groups.size() - 1; i >= 0; i--) {
+                Book book = groups.get(i).primary;
+                ImageView cover = cover();
+                FrameLayout.LayoutParams art = new FrameLayout.LayoutParams(dp(48), dp(68), Gravity.CENTER);
+                if (groups.size() > 1) {
+                    cover.setRotation(i == 0 ? -8 : 10);
+                    cover.setTranslationX(dp(i == 0 ? 13 : -12));
+                }
+                stack.addView(cover, art);
+                BookCovers.Request request = BookCovers.get(activity).load(book.title, book.author,
+                        anchor.book.sameBook(book) ? anchor.choices.isbn : "", book.language, true, bitmap -> {
+                            if (active == this && bitmap != null) cover.setImageBitmap(bitmap);
+                        });
+                coverRequests.add(request);
+            }
+        }
+
+        private void addToStack(List<SeriesOrder.Group> selected, List<SeriesOrder.Group> candidates) {
+            for (SeriesOrder.Group group : candidates) {
+                if (selected.size() >= 2) return;
+                selected.add(group);
+            }
+        }
+
+        private void showActions() {
+            PopupMenu menu = new PopupMenu(activity, menuButton, Gravity.END);
+            actions = menu;
+            menu.setOnDismissListener(dismissed -> {
+                if (actions == dismissed) actions = null;
+            });
+            SeriesOrder.Group group = anchor.series == null ? null : anchor.series.current;
+            if (group != null && group.kind == SeriesOrder.Kind.BOOK) {
+                menu.getMenu().add(0, 1, 0, "Указать номер текущей книги");
+                if (group.editions.size() > 1) menu.getMenu().add(0, 2, 1, "Издания");
+            }
+            if (needsMetadata) menu.getMenu().add(0, 3, 2, "Обновить порядок из индекса");
+            if (anchor.series == null) menu.getMenu().add(0, 4, 3, "Повторить загрузку");
+            menu.setOnMenuItemClickListener(item -> {
+                if (active != this) return false;
+                switch (item.getItemId()) {
+                    case 1: editNumber(); return true;
+                    case 2: editions(group); return true;
+                    case 3: close(); refreshMetadata.run(); return true;
+                    case 4: refresh(); return true;
+                    default: return false;
+                }
+            });
+            menu.show();
+        }
+
+        private void editNumber() {
+            EditText input = new EditText(activity);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            input.setTextColor(appearance.ink);
+            input.setHint("Например, 2 или 2,5");
+            BigDecimal current = anchor.series == null || anchor.series.current == null
+                    ? anchor.book.seriesPosition : anchor.series.current.position;
+            if (current != null) input.setText(current.stripTrailingZeros().toPlainString());
+            input.setSelectAllOnFocus(true);
+            LinearLayout body = column();
+            body.setPadding(dp(22), 0, dp(22), dp(4));
+            body.addView(input, new LinearLayout.LayoutParams(-1, -2));
+            AlertDialog editor = new AlertDialog.Builder(activity)
+                    .setTitle("Номер текущей книги").setView(body)
+                    .setNeutralButton("Сбросить", (window, which) -> saveNumber(null))
+                    .setNegativeButton("Отмена", null).setPositiveButton("Сохранить", null).create();
+            showChild(editor);
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                BigDecimal number = BookDetailsStore.parseNumber(input.getText().toString());
+                if (number == null) {
+                    input.setError("Введи число больше нуля.");
+                    return;
+                }
+                editor.dismiss();
+                saveNumber(number);
+            });
+        }
+
+        private void saveNumber(BigDecimal number) {
+            numberEditor.save(anchor.book, number, confirmed -> {
+                if (active != this) return;
+                if (confirmed) refresh();
+                else Toast.makeText(activity, "Не удалось сохранить номер книги.", Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        private void editions(SeriesOrder.Group group) {
+            String[] titles = new String[group.editions.size()];
+            for (int index = 0; index < titles.length; index++) {
+                Book edition = group.editions.get(index);
+                String format = BookMedia.extension(edition.file).toUpperCase(Locale.ROOT);
+                String details = edition.size > 0 ? sizeLabel(edition.size) : "";
+                String info = (format + (format.isEmpty() || details.isEmpty() ? "" : " · ") + details).trim();
+                titles[index] = edition.title + (info.isEmpty() ? "" : "\n" + info)
+                        + (anchor.book.sameBook(edition) ? " · текущее издание" : "");
+            }
+            showChild(new AlertDialog.Builder(activity).setTitle(group.title)
+                    .setItems(titles, (picker, index) -> {
+                        if (active == this) follow(anchor, group.editions.get(index));
+                    }).setNegativeButton("Отмена", null).create());
+        }
+
+        private final class SeriesAdapter extends BaseAdapter {
+            final List<SeriesRow> rows = new ArrayList<>();
+
+            void show(SeriesOrder.Result result) {
+                rows.clear();
+                addGroup(result.numbered, null);
+                addGroup(result.unnumbered, "Порядок не указан");
+                notifyDataSetChanged();
+            }
+
+            private void addGroup(List<SeriesOrder.Group> groups, String title) {
+                if (groups.isEmpty()) return;
+                if (title != null) rows.add(new SeriesRow(null, title));
+                for (SeriesOrder.Group group : groups) rows.add(new SeriesRow(group, null));
+            }
+
+            @Override public int getCount() { return rows.size(); }
+            @Override public SeriesRow getItem(int position) { return rows.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public int getViewTypeCount() { return 2; }
+            @Override public int getItemViewType(int position) { return getItem(position).group == null ? 0 : 1; }
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int position) { return getItem(position).group != null; }
+
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                SeriesRow entry = getItem(position);
+                if (entry.group == null) {
+                    TextView label = recycled instanceof TextView
+                            ? (TextView) recycled : label("", 13, appearance.muted, true);
+                    label.setText(entry.heading);
+                    label.setPadding(dp(4), dp(13), dp(4), dp(2));
+                    accessibilityHeading(label);
+                    return label;
+                }
+
+                LinearLayout holder;
+                SeriesCell cell;
+                if (recycled instanceof LinearLayout) {
+                    holder = (LinearLayout) recycled;
+                    cell = (SeriesCell) holder.getTag();
+                } else {
+                    holder = column();
+                    holder.setLayoutParams(new AbsListView.LayoutParams(-1, -2));
+                    LinearLayout body = row();
+                    body.setGravity(Gravity.CENTER_VERTICAL);
+                    body.setMinimumHeight(dp(83));
+                    body.setPadding(dp(4), dp(10), dp(5), dp(10));
+                    TextView number = label("", 13, appearance.accent, true);
+                    number.setGravity(Gravity.CENTER);
+                    number.setMinWidth(dp(29));
+                    number.setMinHeight(dp(29));
+                    number.setPadding(dp(4), 0, dp(4), 0);
+                    number.setBackground(shape(appearance.soft, 11, 0));
+                    LinearLayout.LayoutParams positionSpace = new LinearLayout.LayoutParams(-2, -2);
+                    positionSpace.setMarginEnd(dp(12));
+                    body.addView(number, positionSpace);
+                    ImageView cover = cover();
+                    LinearLayout.LayoutParams image = new LinearLayout.LayoutParams(dp(44), dp(62));
+                    image.setMarginEnd(dp(12));
+                    body.addView(cover, image);
+
+                    LinearLayout copy = column();
+                    TextView title = label("", 16, appearance.ink, true);
+                    TextView author = label("", 13, appearance.muted, false);
+                    TextView current = label("Текущая книга", 12, appearance.accent, true);
+                    copy.addView(title);
+                    add(copy, author, 3);
+                    add(copy, current, 2);
+                    body.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+                    body.addView(symbol(R.drawable.ic_ui_next, appearance.ink));
+                    holder.addView(body, new LinearLayout.LayoutParams(-1, -2));
+                    View line = divider(holder);
+                    cell = new SeriesCell(body, number, cover, title, author, current, line);
+                    holder.setTag(cell);
+                }
+                bindCell(holder, cell, entry.group);
+                return holder;
+            }
+
+            private void bindCell(LinearLayout holder, SeriesCell cell, SeriesOrder.Group group) {
+                Book book = group.primary;
+                boolean current = group.contains(anchor.book);
+                String position = group.position == null ? "" : displayNumber(group.position);
+                cell.number.setText(position);
+                cell.number.setVisibility(position.isEmpty() ? View.GONE : View.VISIBLE);
+                cell.title.setText(cleanTitle(group.title));
+                String note = BookMedia.audio(book) ? "Аудиокнига" : "";
+                String caption = book.author + (book.author.isEmpty() || note.isEmpty() ? "" : " · ") + note;
+                cell.author.setText(caption);
+                cell.author.setVisibility(caption.isEmpty() ? View.GONE : View.VISIBLE);
+                cell.current.setVisibility(current ? View.VISIBLE : View.GONE);
+                cell.body.setBackground(current ? shape(appearance.soft, 15, 0) : null);
+                cell.line.setVisibility(current ? View.INVISIBLE : View.VISIBLE);
+                holder.setContentDescription((position.isEmpty() ? "" : "Книга " + position + ", ")
+                        + group.title + (caption.isEmpty() ? "" : ", " + caption)
+                        + (current ? ", текущая книга" : ""));
+                cell.cancel();
+                cell.cover.setImageDrawable(null);
+                int token = ++cell.generation;
+                cell.request = BookCovers.get(activity).load(book.title, book.author, "", book.language, false, bitmap -> {
+                    if (active == BookSeriesScreen.this && cell.generation == token && bitmap != null) {
+                        cell.cover.setImageBitmap(bitmap);
+                    }
+                });
+            }
+        }
+    }
+
+    private static final class SeriesRow {
+        final SeriesOrder.Group group;
+        final String heading;
+
+        SeriesRow(SeriesOrder.Group group, String heading) {
+            this.group = group;
+            this.heading = heading;
+        }
+    }
+
+    private static final class SeriesCell {
+        final LinearLayout body;
+        final TextView number;
+        final ImageView cover;
+        final TextView title;
+        final TextView author;
+        final TextView current;
+        final View line;
+        BookCovers.Request request;
+        int generation;
+
+        SeriesCell(LinearLayout body, TextView number, ImageView cover, TextView title,
+                   TextView author, TextView current, View line) {
+            this.body = body;
+            this.number = number;
+            this.cover = cover;
+            this.title = title;
+            this.author = author;
+            this.current = current;
+            this.line = line;
+        }
+
+        void cancel() {
+            generation++;
+            if (request != null) request.cancel();
+        }
+    }
+
+    private final class SheetScrollView extends ScrollView {
+        SheetScrollView() {
+            super(activity);
+        }
+
+        @Override protected void onMeasure(int width, int height) {
+            int max = dp(Math.max(150, activity.getResources().getConfiguration().screenHeightDp * 63 / 100));
+            int current = MeasureSpec.getMode(height) == MeasureSpec.UNSPECIFIED
+                    ? max : Math.min(max, MeasureSpec.getSize(height));
+            super.onMeasure(width, MeasureSpec.makeMeasureSpec(current, MeasureSpec.AT_MOST));
+        }
+    }
+
+    private static String cleanTitle(String title) {
+        String clean = COLLECTION_NOTE.matcher(title).replaceFirst("").trim();
+        return clean.isEmpty() ? title : clean;
+    }
+
+    private static String seriesTitle(Book book, SeriesOrder.Result result) {
+        String title = SeriesOrder.localizedSeriesTitle(book);
+        if (!title.isEmpty()) return title;
+        title = cleanSeries(book.series);
+        if (!title.isEmpty()) return title;
+        if (result != null) {
+            for (SeriesOrder.Group group : result.numbered) {
+                title = cleanSeries(group.primary.series);
+                if (!title.isEmpty()) return title;
+            }
+        }
+        return "Книги серии";
+    }
+
+    private static String cleanSeries(String title) {
+        return SERIES_NOTE.matcher(title).replaceFirst("").trim();
+    }
+
+    private static String formatName(String label) {
+        String value = label.trim();
+        if (value.regionMatches(true, 0, "Скачать ", 0, 8)) value = value.substring(8).trim();
+        int note = value.indexOf('·');
+        return note < 0 ? value : value.substring(0, note).trim();
+    }
+
+    private static String primaryGenre(String codes) {
+        for (String genre : codes.split(":")) {
+            String label = FilterLabels.genre(genre);
+            if (!"Жанр не указан".equals(label)) return label;
+        }
+        return "—";
+    }
+
+    private static String displayNumber(BigDecimal number) {
+        return number.stripTrailingZeros().toPlainString().replace('.', ',');
+    }
+
+    private static String sizeLabel(long bytes) {
+        if (bytes < 1024L * 1024) return Math.max(1, (bytes + 512) / 1024) + " КиБ";
+        return String.format(RUSSIAN, "%.1f МиБ", bytes / 1048576.0);
+    }
+
+    private static boolean isOpenLibrary(CatalogDb.Rating rating) {
+        return rating.url != null && rating.url.startsWith("https://openlibrary.org/");
+    }
+
+    private static String provider(CatalogDb.Rating rating) {
+        return isOpenLibrary(rating) ? "Open Library" : "ФантЛаб";
+    }
+
+    private static String ratingScore(CatalogDb.Rating rating, boolean openLibrary) {
+        return String.format(RUSSIAN, "%.2f/%s", openLibrary ? rating.score / 2 : rating.score,
+                openLibrary ? "5" : "10");
+    }
+
+    private static String voteCount(long count) {
+        return NumberFormat.getIntegerInstance(RUSSIAN).format(count) + " "
+                + plural(count, "оценка", "оценки", "оценок");
+    }
+
+    private static String plural(long count, String one, String few, String many) {
+        long lastTwo = count % 100;
+        long last = count % 10;
+        if (lastTwo >= 11 && lastTwo <= 14) return many;
+        if (last == 1) return one;
+        return last >= 2 && last <= 4 ? few : many;
+    }
+
+    static String ratingLabel(CatalogDb.Rating rating) {
+        if (rating == null || rating.score == null) return "";
+        return provider(rating) + " · " + ratingScore(rating, isOpenLibrary(rating)) + " · " + voteCount(rating.votes);
+    }
+
+    static void openRatingSource(Activity activity, CatalogDb.Rating rating) {
+        if (rating.url == null || rating.url.isEmpty()) return;
+        Uri uri = Uri.parse(rating.url);
+        String host = uri.getHost();
+        if (!"https".equals(uri.getScheme()) || !("fantlab.ru".equals(host) || "openlibrary.org".equals(host))) return;
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(activity, "Приложение для открытия ссылки не найдено.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private LinearLayout toolbar(String title) {
+        LinearLayout toolbar = row();
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setMinimumHeight(dp(60));
+        toolbar.setPadding(dp(12), dp(4), dp(14), dp(4));
+        toolbar.addView(icon(R.drawable.ic_ui_back, "Назад", this::back, false),
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView label = title.isEmpty() ? label("", 14, appearance.ink, false)
+                : headline(title, 25, appearance.ink);
+        toolbar.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        return toolbar;
+    }
+
+    private ImageView cover() {
+        ImageView cover = new ImageView(activity);
+        cover.setBackground(shape(appearance.raised, 8, 0));
+        cover.setClipToOutline(true);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return cover;
+    }
+
+    private TextView fact(LinearLayout row, String name, String value, int margin) {
+        LinearLayout cell = column();
+        cell.setBackground(shape(appearance.card, 14, 0));
+        cell.setMinimumHeight(dp(70));
+        cell.setPadding(dp(9), dp(8), dp(9), dp(8));
+        cell.addView(label(name, 12, appearance.muted, false));
+        TextView text = label(value, 13, appearance.ink, true);
+        add(cell, text, 3);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+        params.setMarginStart(dp(margin));
+        row.addView(cell, params);
+        return text;
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout row() {
+        return new LinearLayout(activity);
+    }
+
+    private void add(LinearLayout parent, View child, int marginTop) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(marginTop);
+        parent.addView(child, params);
+    }
+
+    private View divider(LinearLayout parent) {
+        View line = new View(activity);
+        line.setBackgroundColor(appearance.surfaceOutline);
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        parent.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+        return line;
+    }
+
+    private TextView label(String value, int sp, int color, boolean medium) {
+        TextView text = new TextView(activity);
+        text.setText(value);
+        text.setTextSize(sp);
+        text.setTextColor(color);
+        if (medium) text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return text;
+    }
+
+    private TextView headline(String value, int sp, int color) {
+        TextView title = label(value, sp, color, false);
+        title.setTypeface(Appearance.serif());
+        accessibilityHeading(title);
+        return title;
+    }
+
+    private static void accessibilityHeading(View heading) {
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+    }
+
+    private ImageButton icon(int drawable, String explanation, Runnable onClick, boolean raised) {
+        ImageButton view = new ImageButton(activity);
+        view.setImageResource(drawable);
+        view.setImageTintList(ColorStateList.valueOf(appearance.accent));
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setPadding(dp(12), dp(12), dp(12), dp(12));
+        view.setContentDescription(explanation);
+        int fill = raised ? appearance.raised : Color.TRANSPARENT;
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple),
+                shape(fill, 15, 0), shape(Color.WHITE, 15, 0)));
+        view.setFocusable(true);
+        view.setOnClickListener(clicked -> onClick.run());
+        return view;
+    }
+
+    private ImageView symbol(int drawable, int tint) {
+        ImageView view = new ImageView(activity);
+        view.setImageResource(drawable);
+        view.setImageTintList(ColorStateList.valueOf(tint));
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(25), dp(25)));
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return view;
+    }
+
+    private TextView marker(String text, int size, int color) {
+        TextView marker = label(text, size, color, false);
+        marker.setGravity(Gravity.CENTER);
+        marker.setMinWidth(dp(26));
+        marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return marker;
+    }
+
+    private void action(View view, int radius, Runnable action) {
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
+                shape(Color.WHITE, radius, 0)));
+        view.setFocusable(true);
+        view.setOnClickListener(clicked -> action.run());
+    }
+
+    private GradientDrawable shape(int fill, int radius, int border) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(fill);
+        background.setCornerRadius(dp(radius));
+        if (border != 0) background.setStroke(dp(1), border);
+        return background;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+}

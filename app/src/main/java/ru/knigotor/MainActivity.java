@@ -1,0 +1,3298 @@
+package ru.knigotor;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.AbsListView;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ImageView;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import ru.knigotor.core.Fb2Converter;
+import ru.knigotor.core.Fb2Metadata;
+import ru.knigotor.core.Inpx;
+import ru.knigotor.core.MagnetMetadata;
+import ru.knigotor.core.SparseRar;
+import ru.knigotor.core.TorrentCollectionImport;
+import ru.knigotor.core.SeriesOrder;
+import ru.knigotor.core.SparseZip;
+import ru.knigotor.core.TorrentMeta;
+import ru.knigotor.core.TorrentRanges;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.io.OutputStream;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final int PICK_TORRENT = 101;
+    private static final int PICK_INDEX = 102;
+    private static final int PICK_FB2 = 103;
+    private static final int SAVE_DOCUMENT = 104;
+    private static final int PICK_SOURCE_PART = 105;
+    private static final int TAB_CATALOG = 0;
+    private static final int TAB_DISCOVER = 1;
+    private static final int TAB_SHELF = 2;
+    private static final int PAGE_SETTINGS = 1;
+    private static final int PAGE_SOURCES = 2;
+    private static final int PAGE_SIZE = 60;
+    private static final int RATINGS_BATCH_SIZE = 12;
+    private static final long RATING_RECHECK = 30L * 24 * 60 * 60 * 1000;
+    private static final long UNRATED_RECHECK = 7L * 24 * 60 * 60 * 1000;
+    private static final long MAX_FB2_BYTES = 256L * 1024 * 1024;
+    private static final long MAX_INDEX_BYTES = 256L * 1024 * 1024;
+    private static final long ANNOTATION_DEADLINE_MILLIS = 19_000L;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService operations = Executors.newSingleThreadExecutor();
+    private final ExecutorService searches = Executors.newSingleThreadExecutor();
+    private final ExecutorService details = Executors.newFixedThreadPool(2);
+    private final ExecutorService annotations = Executors.newFixedThreadPool(2);
+    private final ExecutorService ratingRequests = Executors.newFixedThreadPool(2);
+    private final ArrayList<Inpx.Book> books = new ArrayList<>();
+    private final Map<Inpx.Book, CatalogSearch.Hit> bookHits = new IdentityHashMap<>();
+    private final List<BookCovers.Request> discoveryCovers = new ArrayList<>();
+    private final Runnable searchDebounce = this::loadPage;
+    private final Runnable indexingChanged = this::refreshCatalogues;
+    private final Runnable backgroundRatingsChanged = this::refreshRatingList;
+
+    private Appearance appearance;
+    private SharedPreferences preferences;
+    private SourceRegistry sourceRegistry;
+    private AutomaticIndex automaticIndex;
+    private TorrentLibrary library;
+    private String nextPartSource;
+    private BookDetailsStore bookDetails;
+    private List<IndexedSource> indexedSources = Collections.emptyList();
+    private String scopeId;
+    private CatalogSearch.Pages searchPages;
+    private volatile int catalogRefreshGeneration;
+    private volatile int cardRequest;
+    private long catalogSize;
+    private Task running;
+    private Task annotationTask;
+    private File pendingFile;
+    private Format pendingFormat;
+    private String pendingName;
+    private String pendingMime;
+    private CoverIdentity pendingCover;
+    private int tab = TAB_DISCOVER;
+    private int auxiliaryPage;
+    private int sourcesBack;
+    private int discoveryMedia;
+    private volatile int discoveryRequest;
+    private int mediaFilter;
+    private Uri lastBook;
+    private String lastMime;
+    private boolean paging;
+    private boolean hasMore;
+    private volatile int searchGeneration;
+    private String query = "";
+    private String discoveryQuery = "";
+    private String authorFilter = "";
+    private String catalogQuery = "";
+    private String filterLanguage = "";
+    private String filterGenre = "";
+    private Set<String> excludedGenres = Collections.emptySet();
+    private int sortOrder;
+    private boolean restoringLibrary;
+    private boolean pendingAppearanceChange;
+    private BookCardDialog bookCard;
+    private Dialog sourcePicker;
+    private SourcesScreen sourcesScreen;
+    private ShelfScreen shelfScreen;
+
+    private LinearLayout root;
+    private LinearLayout mainHeader;
+    private LinearLayout auxiliaryPane;
+    private LinearLayout catalogPane;
+    private LinearLayout navigation;
+    private ScrollView collectionPane;
+    private TextView topTitle;
+    private Button currentSource;
+    private Button mediaButton;
+    private LinearLayout statusPanel;
+    private LinearLayout statusActions;
+    private LinearLayout emptyPanel;
+    private TextView emptyTitle;
+    private TextView emptyDetail;
+    private TextView sourceLabel;
+    private TextView indexingLabel;
+    private TextView statusLabel;
+    private EditText search;
+    private EditText discoveryInput;
+    private LinearLayout catalogSearchBar;
+    private Button importButton;
+    private Button backToCatalog;
+    private Button filtersButton;
+    private Button randomButton;
+    private Button ratingsButton;
+    private TextView ratingsHint;
+    private LinearLayout browseActions;
+    private TextView activeFilters;
+    private ImageButton menu;
+    private ListView list;
+    private ProgressBar progress;
+    private BookAdapter adapter;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        appearance = Appearance.resolve(this);
+        setTheme(appearance.theme);
+        super.onCreate(state);
+        preferences = getSharedPreferences("library", MODE_PRIVATE);
+        String legacyKey = preferences.getString("database-v1-source", null);
+        if (legacyKey == null && !preferences.contains("active-source-v2")) {
+            legacyKey = preferences.getString("source", null);
+            if (legacyKey != null) preferences.edit().putString("database-v1-source", legacyKey).apply();
+        }
+        sourceRegistry = SourceRegistry.get(this);
+        automaticIndex = AutomaticIndex.get(this);
+        bookDetails = BookDetailsStore.get(this);
+        shelfScreen = new ShelfScreen(this, appearance, this::openFile, () -> goCatalog(null, 0, null, null, false));
+        filterLanguage = preferences.getString("filter-language", "");
+        filterGenre = preferences.getString("filter-genre", "");
+        excludedGenres = new LinkedHashSet<>(preferences.getStringSet("filter-genre-excluded", Collections.emptySet()));
+        sortOrder = preferences.getInt("sort-order", CatalogDb.ORDER_DEFAULT);
+        if (state != null) {
+            query = state.getString("query", "");
+            discoveryQuery = state.getString("discoveryQuery", "");
+            authorFilter = state.getString("author", "");
+            catalogQuery = state.getString("catalogQuery", "");
+            tab = state.getInt("tab", TAB_DISCOVER);
+            auxiliaryPage = state.getInt("auxiliaryPage");
+            sourcesBack = state.getInt("sourcesBack");
+            discoveryMedia = state.getInt("discoveryMedia");
+            mediaFilter = state.getInt("mediaFilter");
+            nextPartSource = state.getString("nextPartSource");
+            scopeId = state.getString("scopeId");
+            String path = state.getString("pendingFile");
+            String format = state.getString("pendingFormat");
+            if (path != null && format != null) {
+                File file = new File(path);
+                if (file.isFile()) {
+                    pendingFile = file;
+                    pendingName = state.getString("pendingName");
+                    pendingFormat = Format.valueOf(format);
+                    pendingMime = state.getString("pendingMime", pendingFormat.mime);
+                    String coverTitle = state.getString("pendingCoverTitle");
+                    if (coverTitle != null) pendingCover = new CoverIdentity(coverTitle,
+                            state.getString("pendingCoverAuthor", ""), state.getString("pendingCoverLanguage", ""));
+                }
+            }
+        }
+        buildView();
+        updateBrowseControls();
+        BackgroundRatings.addListener(backgroundRatingsChanged);
+        restoreLibrary();
+        BackgroundRatings.reconcile(this);
+        if (state == null) openTorrentIntent(getIntent());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (auxiliaryPage == 0 && tab == TAB_SHELF && collectionPane != null) showShelf();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openTorrentIntent(intent);
+    }
+
+    private boolean openTorrentIntent(Intent intent) {
+        Uri uri = intent.getData();
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || uri == null
+                || !"content".equals(uri.getScheme())) return false;
+        if (running == null && pendingFile == null) {
+            importBundle(uri, null);
+        } else {
+            android.widget.Toast.makeText(this, "Дождись окончания текущей операции.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
+        return true;
+    }
+
+    private void restoreLibrary() {
+        restoringLibrary = true;
+        automaticIndex.addListener(indexingChanged);
+        showResults();
+        searches.execute(() -> {
+            try {
+                String old = preferences.getString("database-v1-source", null);
+                if (old != null && old.matches("[a-f0-9]{40}")) {
+                    File file = new File(torrentFolder(), old + ".torrent");
+                    if (sourceRegistry.find(old) == null && !preferences.getBoolean("automatic-index-v21-migrated", false)
+                            && file.isFile()) sourceRegistry.addLegacy(old, TorrentMeta.load(file).name);
+                }
+                if (!preferences.getBoolean("automatic-index-v21-migrated", false)) {
+                    preferences.edit().putBoolean("automatic-index-v21-migrated", true).apply();
+                }
+                automaticIndex.resume();
+            } catch (Exception error) {
+                Log.e("KnigoTorrent", "Restore sources", error);
+            }
+            post(this::refreshCatalogues);
+        });
+    }
+
+    private CatalogDb database(String key) {
+        return CatalogStores.open(this, key);
+    }
+
+    private File torrentFolder() {
+        return new File(getFilesDir(), "torrent");
+    }
+
+    private static final class IndexedSource {
+        final SourceRegistry.Source source;
+        final CatalogSearch.Source searchable;
+        final long count;
+
+        IndexedSource(SourceRegistry.Source source, String key, CatalogDb db, long count) {
+            this.source = source;
+            searchable = new CatalogSearch.Source(source.id, key, db);
+            this.count = count;
+        }
+    }
+
+    private List<CatalogSearch.Source> searchSources() {
+        List<CatalogSearch.Source> result = new ArrayList<>();
+        for (IndexedSource entry : indexedSources) {
+            if (scopeId == null || scopeId.equals(entry.source.id)) result.add(entry.searchable);
+        }
+        return result;
+    }
+
+    private List<CatalogSearch.Source> allSearchSources() {
+        List<CatalogSearch.Source> result = new ArrayList<>();
+        for (IndexedSource entry : indexedSources) result.add(entry.searchable);
+        return result;
+    }
+
+    private void refreshCatalogues() {
+        updateIndexingLabel();
+        int generation = ++catalogRefreshGeneration;
+        searches.execute(() -> {
+            if (generation != catalogRefreshGeneration) return;
+            List<IndexedSource> ready = new ArrayList<>();
+            Set<String> keys = new LinkedHashSet<>();
+            for (SourceRegistry.Source entry : sourceRegistry.all()) {
+                if (generation != catalogRefreshGeneration) return;
+                if (entry.opds() || entry.parts.isEmpty()) continue;
+                String key = CatalogStores.indexedKey(this, entry);
+                if (key == null || keys.contains(key)) continue;
+                try {
+                    CatalogDb db = database(key);
+                    long count = db.count(key);
+                    if (count > 0) {
+                        ready.add(new IndexedSource(entry, key, db, count));
+                        keys.add(key);
+                    }
+                } catch (RuntimeException error) {
+                    Log.w("KnigoTorrent", "Read source catalogue", error);
+                }
+            }
+            post(() -> {
+                if (generation != catalogRefreshGeneration) return;
+                restoringLibrary = false;
+                if (sameCatalogues(ready)) {
+                    updateIndexingLabel();
+                    showResults();
+                } else setIndexedSources(ready);
+            });
+        });
+    }
+
+    private boolean sameCatalogues(List<IndexedSource> entries) {
+        if (entries.size() != indexedSources.size()) return false;
+        for (int i = 0; i < entries.size(); i++) {
+            IndexedSource before = indexedSources.get(i);
+            IndexedSource after = entries.get(i);
+            if (before.count != after.count || !before.source.id.equals(after.source.id)
+                    || !before.searchable.sourceKey.equals(after.searchable.sourceKey)) return false;
+        }
+        return true;
+    }
+
+    private void setIndexedSources(List<IndexedSource> entries) {
+        indexedSources = entries;
+        countActiveCatalogues();
+        updateBrowseControls();
+        updateIndexingLabel();
+        resetSearch(false);
+        if (tab != TAB_CATALOG) updateTab();
+    }
+
+    private void countActiveCatalogues() {
+        catalogSize = 0;
+        for (IndexedSource entry : indexedSources) {
+            if (scopeId == null || scopeId.equals(entry.source.id)) catalogSize += entry.count;
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("query", query);
+        state.putString("discoveryQuery", discoveryQuery);
+        state.putString("author", authorFilter);
+        state.putString("catalogQuery", catalogQuery);
+        state.putInt("tab", tab);
+        state.putInt("auxiliaryPage", auxiliaryPage);
+        state.putInt("sourcesBack", sourcesBack);
+        state.putInt("discoveryMedia", discoveryMedia);
+        state.putInt("mediaFilter", mediaFilter);
+        state.putString("nextPartSource", nextPartSource);
+        state.putString("scopeId", scopeId);
+        if (pendingFile != null && pendingFormat != null) {
+            state.putString("pendingFile", pendingFile.getAbsolutePath());
+            state.putString("pendingName", pendingName);
+            state.putString("pendingFormat", pendingFormat.name());
+            state.putString("pendingMime", pendingMime);
+            if (pendingCover != null) {
+                state.putString("pendingCoverTitle", pendingCover.title);
+                state.putString("pendingCoverAuthor", pendingCover.author);
+                state.putString("pendingCoverLanguage", pendingCover.language);
+            }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (appearance.dark != Appearance.resolve(this).dark) {
+            if (running == null && pendingFile == null) recreate();
+            else pendingAppearanceChange = true;
+        } else {
+            pendingAppearanceChange = false;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (auxiliaryPage != 0) {
+            closeAuxiliary();
+        } else if (tab == TAB_CATALOG && !authorFilter.isEmpty()) {
+            leaveAuthor();
+        } else if (tab != TAB_DISCOVER) {
+            tab = TAB_DISCOVER;
+            updateTab();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (bookCard != null) bookCard.close();
+        if (sourcePicker != null) sourcePicker.dismiss();
+        cancelDiscoveryCovers();
+        shelfScreen.close();
+        cancelAnnotationTask();
+        if (running != null) running.cancel();
+        automaticIndex.removeListener(indexingChanged);
+        BackgroundRatings.removeListener(backgroundRatingsChanged);
+        main.removeCallbacks(searchDebounce);
+        if (searchPages != null) searchPages.cancel();
+        operations.shutdown();
+        searches.shutdownNow();
+        details.shutdownNow();
+        annotations.shutdownNow();
+        ratingRequests.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void buildView() {
+        root = vertical();
+        root.setBackgroundColor(appearance.background);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                Insets system = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets keyboard = windowInsets.getInsets(WindowInsets.Type.ime());
+                view.setPadding(system.left, system.top, system.right, Math.max(system.bottom, keyboard.bottom));
+                return windowInsets;
+            });
+        }
+        setContentView(root);
+
+        mainHeader = horizontal();
+        mainHeader.setGravity(Gravity.CENTER_VERTICAL);
+        mainHeader.setPadding(dp(20), dp(8), dp(20), dp(8));
+        LinearLayout titles = vertical();
+        topTitle = label("Открытия", 28, appearance.ink, false);
+        topTitle.setTypeface(Appearance.serif());
+        topTitle.setLetterSpacing(-0.035f);
+        if (Build.VERSION.SDK_INT >= 28) topTitle.setAccessibilityHeading(true);
+        titles.addView(topTitle);
+        sourceLabel = label("", 13, appearance.muted, false);
+        sourceLabel.setMaxLines(2);
+        addTop(titles, sourceLabel, 2);
+        mainHeader.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        menu = iconButton(R.drawable.ic_ui_settings, "Настройки", true);
+        menu.setOnClickListener(this::showMenu);
+        mainHeader.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        root.addView(mainHeader);
+
+        catalogPane = vertical();
+        LinearLayout controls = vertical();
+        controls.setPadding(dp(20), dp(3), dp(20), dp(5));
+        importButton = button("Добавить архив или торрент", true);
+        importButton.setOnClickListener(view -> pick(PICK_TORRENT));
+        controls.addView(importButton, new LinearLayout.LayoutParams(-1, dp(48)));
+        backToCatalog = button("‹ Каталог", false);
+        backToCatalog.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        backToCatalog.setContentDescription("Вернуться к каталогу");
+        backToCatalog.setOnClickListener(view -> leaveAuthor());
+        controls.addView(backToCatalog, new LinearLayout.LayoutParams(-2, dp(44)));
+
+        search = searchInput();
+        ImageButton clear = iconButton(R.drawable.ic_ui_close, "Очистить поиск", false);
+        clear.setOnClickListener(view -> search.setText(""));
+        clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+        catalogSearchBar = searchBar(search, clear);
+        addTop(controls, catalogSearchBar, 2);
+        search.setText(query);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                query = text.toString();
+                resetSearch(true);
+            }
+            @Override public void afterTextChanged(Editable text) {
+                clear.setVisibility(text.length() == 0 ? View.GONE : View.VISIBLE);
+            }
+        });
+        search.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(search.getWindowToken(), 0);
+            resetSearch(false);
+            return true;
+        });
+        browseActions = horizontal();
+        filtersButton = chip("Фильтры", false);
+        filtersButton.setOnClickListener(view -> showFilters());
+        randomButton = chip("Случайная книга", false);
+        randomButton.setOnClickListener(view -> findRandom());
+        currentSource = chip("Библиотеки", false);
+        currentSource.setOnClickListener(view -> chooseSearchScope());
+        mediaButton = chip("Текст и аудио", false);
+        mediaButton.setOnClickListener(view -> pickMedia());
+        appendChip(browseActions, filtersButton);
+        appendChip(browseActions, mediaButton);
+        appendChip(browseActions, currentSource);
+        appendChip(browseActions, randomButton);
+        addTop(controls, horizontalStrip(browseActions), 8);
+        activeFilters = label("", 13, appearance.muted, false);
+        activeFilters.setPadding(dp(5), 0, dp(5), 0);
+        addTop(controls, activeFilters, 2);
+        ratingsButton = button("Подтянуть оценки", false);
+        ratingsButton.setOnClickListener(view -> loadRatings());
+        addTop(controls, ratingsButton, 2);
+        ratingsHint = label("Книги с загруженной оценкой идут первыми.", 12, appearance.muted, false);
+        ratingsHint.setPadding(dp(5), 0, dp(5), 0);
+        addTop(controls, ratingsHint, 1);
+        catalogPane.addView(controls);
+
+        statusPanel = vertical();
+        statusPanel.setPadding(dp(14), dp(10), dp(14), dp(8));
+        statusPanel.setBackground(round(appearance.soft, 14, 0));
+        statusLabel = label("", 14, appearance.ink, false);
+        statusPanel.addView(statusLabel);
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(appearance.accent));
+        addTop(statusPanel, progress, 6);
+        statusActions = horizontal();
+        statusPanel.addView(statusActions);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+        statusParams.setMargins(dp(20), dp(4), dp(20), dp(4));
+        root.addView(statusPanel, statusParams);
+        statusPanel.setVisibility(View.GONE);
+
+        indexingLabel = label("", 13, appearance.accent, true);
+        indexingLabel.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        indexingLabel.setPadding(dp(22), dp(5), dp(22), dp(5));
+        indexingLabel.setMinHeight(dp(48));
+        indexingLabel.setOnClickListener(view -> showSources());
+        root.addView(indexingLabel, 1, new LinearLayout.LayoutParams(-1, -2));
+        indexingLabel.setVisibility(View.GONE);
+
+        list = new ListView(this);
+        list.setDivider(new ColorDrawable(appearance.surfaceOutline));
+        list.setDividerHeight(dp(1));
+        list.setItemsCanFocus(false);
+        list.setPadding(dp(20), dp(5), dp(20), dp(8));
+        list.setClipToPadding(false);
+        adapter = new BookAdapter();
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < books.size()) chooseDownload(books.get(position));
+        });
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int state) {}
+            @Override public void onScroll(AbsListView view, int first, int visible, int total) {
+                if (visible > 0 && first + visible >= total - 8 && !books.isEmpty()) loadPage();
+            }
+        });
+        catalogPane.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        emptyPanel = vertical();
+        emptyPanel.setGravity(Gravity.CENTER);
+        emptyPanel.setPadding(dp(26), dp(14), dp(26), dp(28));
+        emptyTitle = label("", 20, appearance.ink, true);
+        emptyTitle.setGravity(Gravity.CENTER);
+        emptyPanel.addView(emptyTitle);
+        emptyDetail = label("", 14, appearance.muted, false);
+        emptyDetail.setGravity(Gravity.CENTER);
+        addTop(emptyPanel, emptyDetail, 8);
+        catalogPane.addView(emptyPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(catalogPane, new LinearLayout.LayoutParams(-1, 0, 1));
+        collectionPane = new ScrollView(this);
+        collectionPane.setFillViewport(true);
+        root.addView(collectionPane, new LinearLayout.LayoutParams(-1, 0, 1));
+        auxiliaryPane = vertical();
+        auxiliaryPane.setVisibility(View.GONE);
+        root.addView(auxiliaryPane, new LinearLayout.LayoutParams(-1, 0, 1));
+        navigation = horizontal();
+        navigation.setBackgroundColor(appearance.card);
+        navigation.setPadding(dp(8), dp(3), dp(8), dp(4));
+        root.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
+        updateTab();
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
+    }
+
+    private void updateTab() {
+        if (navigation == null) return;
+        cancelDiscoveryCovers();
+        shelfScreen.close();
+        boolean primary = auxiliaryPage == 0;
+        if (!primary || tab != TAB_DISCOVER) discoveryInput = null;
+        mainHeader.setVisibility(primary ? View.VISIBLE : View.GONE);
+        navigation.setVisibility(primary ? View.VISIBLE : View.GONE);
+        auxiliaryPane.setVisibility(primary ? View.GONE : View.VISIBLE);
+        catalogPane.setVisibility(primary && tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
+        collectionPane.setVisibility(primary && tab != TAB_CATALOG ? View.VISIBLE : View.GONE);
+        updateIndexingLabel();
+        if (!primary) {
+            renderAuxiliary();
+            return;
+        }
+        topTitle.setText(tab == TAB_SHELF ? "Полка" : tab == TAB_DISCOVER ? "Открытия" : "Каталог");
+        sourceLabel.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
+        navigation.removeAllViews();
+        String[] titles = {"Каталог", "Открытия", "Полка"};
+        int[] icons = {R.drawable.ic_nav_catalog, R.drawable.ic_nav_explore, R.drawable.ic_nav_shelf};
+        for (int destination : new int[]{TAB_DISCOVER, TAB_CATALOG, TAB_SHELF}) {
+            boolean selected = tab == destination;
+            LinearLayout target = vertical();
+            target.setGravity(Gravity.CENTER);
+            target.setMinimumHeight(dp(56));
+            target.setPadding(0, dp(4), 0, dp(3));
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(icons[destination]);
+            icon.setColorFilter(selected ? appearance.accent : appearance.muted);
+            icon.setPadding(dp(14), dp(3), dp(14), dp(3));
+            if (selected) icon.setBackground(round(appearance.soft, 20, 0));
+            target.addView(icon, new LinearLayout.LayoutParams(dp(52), dp(30)));
+            TextView name = label(titles[destination], 11, selected ? appearance.accent : appearance.muted, true);
+            name.setGravity(Gravity.CENTER);
+            target.addView(name);
+            target.setContentDescription(titles[destination]);
+            target.setFocusable(true);
+            target.setSelected(selected);
+            target.setOnClickListener(view -> {
+                if (destination == tab) return;
+                dismissKeyboard();
+                tab = destination;
+                updateTab();
+            });
+            navigation.addView(target, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        if (tab == TAB_SHELF) showShelf();
+        if (tab == TAB_DISCOVER) showDiscovery();
+        if (tab == TAB_CATALOG && books.isEmpty()) loadPage();
+    }
+
+    private void pickMedia() {
+        new AlertDialog.Builder(this).setTitle("Тип книги")
+                .setSingleChoiceItems(new String[]{"Текст и аудио", "Текстовые книги", "Аудиокниги"},
+                        mediaFilter, (dialog, index) -> {
+                            mediaFilter = index;
+                            dialog.dismiss();
+                            updateBrowseControls();
+                            resetSearch(false);
+                        }).setNegativeButton("Отмена", null).show();
+    }
+
+    private LinearLayout collectionBody() {
+        collectionPane.removeAllViews();
+        LinearLayout body = vertical();
+        body.setPadding(dp(20), dp(4), dp(20), dp(22));
+        collectionPane.addView(body);
+        return body;
+    }
+
+    private void showShelf() {
+        shelfScreen.render(collectionBody());
+    }
+
+    private void showDiscovery() {
+        cancelDiscoveryCovers();
+        int request = ++discoveryRequest;
+        boolean restoreFocus = discoveryInput != null && discoveryInput.hasFocus();
+        LinearLayout body = collectionBody();
+        EditText discoverSearch = searchInput();
+        discoveryInput = discoverSearch;
+        discoverSearch.setText(discoveryQuery);
+        discoverSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable text) { discoveryQuery = text.toString(); }
+        });
+        ImageButton submit = iconButton(R.drawable.ic_ui_next, "Найти в каталоге", false);
+        Runnable find = () -> goCatalog(discoverSearch.getText().toString().trim(), discoveryMedia,
+                null, null, discoverSearch.length() == 0);
+        submit.setOnClickListener(view -> find.run());
+        discoverSearch.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            find.run();
+            return true;
+        });
+        body.addView(searchBar(discoverSearch, submit));
+        if (restoreFocus && discoverSearch.requestFocus()) discoverSearch.setSelection(discoverSearch.length());
+
+        LinearLayout modes = horizontal();
+        String[] names = {"Всё", "Книги", "Аудио"};
+        for (int type = 0; type < names.length; type++) {
+            int selection = type;
+            Button option = chip(names[type], type == discoveryMedia);
+            option.setOnClickListener(view -> {
+                if (discoveryMedia == selection) return;
+                discoveryMedia = selection;
+                showDiscovery();
+            });
+            appendChip(modes, option);
+        }
+        addTop(body, modes, 12);
+        List<CatalogSearch.Source> targets = allSearchSources();
+        LinearLayout shelves = vertical();
+        addTop(body, shelves, 14);
+        if (targets.isEmpty()) {
+            TextView note = label(restoringLibrary || automaticIndex.active() ? "Готовлю библиотеки"
+                    : "Подключи библиотеку книг", 22, appearance.ink, false);
+            note.setTypeface(Appearance.serif());
+            addTop(shelves, note, 8);
+            Button add = button("Источники книг", true);
+            add.setOnClickListener(view -> showSources());
+            addTop(shelves, add, 14);
+            return;
+        }
+        int type = discoveryMedia;
+        Set<String> excluded = new LinkedHashSet<>(excludedGenres);
+        details.execute(() -> {
+            if (request != discoveryRequest) return;
+            try {
+                DiscoveryCatalog.Snapshot result = DiscoveryCatalog.load(targets, type, 9, excluded);
+                post(() -> {
+                    if (tab != TAB_DISCOVER || auxiliaryPage != 0 || request != discoveryRequest
+                            || body.getParent() != collectionPane) return;
+                    drawDiscovery(shelves, result);
+                });
+            } catch (RuntimeException error) {
+                Log.w("KnigoTorrent", "Discovery", error);
+                post(() -> {
+                    if (request != discoveryRequest || body.getParent() != collectionPane) return;
+                    addTop(shelves, label("Не удалось открыть подборки. Каталог доступен на соседней вкладке.",
+                            14, appearance.muted, false), 8);
+                });
+            }
+        });
+    }
+
+    private void drawDiscovery(LinearLayout body, DiscoveryCatalog.Snapshot result) {
+        BookCovers.Discovery covers = BookCovers.get(this).discovery();
+        if (result.featured != null) body.addView(discoveryFeature(result.featured, covers));
+        if (!result.genres.isEmpty()) {
+            LinearLayout genres = horizontal();
+            for (String genre : result.genres) {
+                Button category = chip(FilterLabels.genre(genre), false);
+                category.setOnClickListener(view -> goCatalog("", discoveryMedia, genre, CatalogDb.ORDER_DEFAULT, false));
+                appendChip(genres, category);
+            }
+            addTop(body, horizontalStrip(genres), 14);
+        }
+        addDiscoveryShelf(body, "Высокие оценки", result.highlyRated, discoveryMedia, CatalogDb.ORDER_RATING, covers);
+        addDiscoveryShelf(body, "Аудиокниги", result.audio, 2, CatalogDb.ORDER_DEFAULT,
+                result.highlyRated.isEmpty() ? covers : null);
+        addDiscoveryShelf(body, "Ещё из каталога", result.more, discoveryMedia, CatalogDb.ORDER_DEFAULT,
+                result.highlyRated.isEmpty() && result.audio.isEmpty() ? covers : null);
+        if (result.featured == null) {
+            TextView empty = label("Подходящие книги можно поискать в каталоге.", 14, appearance.muted, false);
+            addTop(body, empty, 4);
+        }
+    }
+
+    private View discoveryFeature(CatalogSearch.Hit hit, BookCovers.Discovery covers) {
+        LinearLayout feature = horizontal();
+        feature.setGravity(Gravity.CENTER_VERTICAL);
+        feature.setPadding(dp(16), dp(16), dp(16), dp(16));
+        feature.setBackground(new RippleDrawable(ColorStateList.valueOf(0x2affffff), appearance.hero(dp(22), dp(1)), null));
+        ImageView image = discoveryCover(hit, covers, 25);
+        feature.addView(image, new LinearLayout.LayoutParams(dp(94), dp(136)));
+        LinearLayout copy = vertical();
+        LinearLayout.LayoutParams copyWidth = new LinearLayout.LayoutParams(0, -2, 1);
+        copyWidth.leftMargin = dp(16);
+        feature.addView(copy, copyWidth);
+        if (!hit.book.seriesNumber.isEmpty()) {
+            copy.addView(label("Книга " + hit.book.seriesNumber + " в серии", 11, appearance.heroMuted, true));
+        }
+        TextView title = label(hit.workTitle, 26, appearance.heroInk, false);
+        title.setTypeface(Appearance.serif());
+        title.setLetterSpacing(-0.04f);
+        title.setMaxLines(3);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        addTop(copy, title, 3);
+        if (!hit.book.author.isEmpty()) {
+            TextView author = label(hit.book.author, 12, appearance.heroMuted, false);
+            author.setMaxLines(2);
+            addTop(copy, author, 3);
+        }
+        if (hit.rating != null && hit.rating.score != null) {
+            addTop(copy, label(shortRating(hit.rating), 12, 0xffeeca84, true), 3);
+        }
+        TextView open = label("Открыть  ›", 12, appearance.heroMuted, true);
+        addTop(copy, open, 7);
+        feature.setContentDescription(hit.workTitle + ", открыть книгу");
+        feature.setFocusable(true);
+        feature.setOnClickListener(view -> chooseDownload(hit));
+        return feature;
+    }
+
+    private void addDiscoveryShelf(LinearLayout body, String title, List<CatalogSearch.Hit> entries,
+                                   int type, int order, BookCovers.Discovery online) {
+        if (entries.isEmpty()) return;
+        LinearLayout heading = horizontal();
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = label(title, 21, appearance.ink, true);
+        name.setLetterSpacing(-0.035f);
+        heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        Button all = button("Все", false);
+        all.setContentDescription("Все книги: " + title);
+        all.setOnClickListener(view -> goCatalog("", type, "", order, false));
+        heading.addView(all, new LinearLayout.LayoutParams(-2, dp(44)));
+        addTop(body, heading, 14);
+        LinearLayout tiles = horizontal();
+        int index = 0;
+        for (CatalogSearch.Hit hit : entries) {
+            LinearLayout tile = vertical();
+            tile.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
+                    round(Color.WHITE, 11, 0)));
+            ImageView cover = discoveryCover(hit, index < 3 ? online : null, 31);
+            tile.addView(cover, new LinearLayout.LayoutParams(-1, dp(150)));
+            TextView titleView = label(hit.workTitle, 13, appearance.ink, true);
+            titleView.setMaxLines(2);
+            titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            addTop(tile, titleView, 5);
+            if (!hit.book.author.isEmpty()) {
+                TextView author = label(hit.book.author, 11, appearance.muted, false);
+                author.setSingleLine(true);
+                author.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                addTop(tile, author, 2);
+            }
+            if (hit.rating != null && hit.rating.score != null) {
+                addTop(tile, label(shortRating(hit.rating), 11, appearance.rating, true), 2);
+            }
+            tile.setFocusable(true);
+            tile.setContentDescription(hit.workTitle + (hit.book.author.isEmpty() ? "" : ", " + hit.book.author));
+            tile.setOnClickListener(view -> chooseDownload(hit));
+            LinearLayout.LayoutParams width = new LinearLayout.LayoutParams(dp(105), -2);
+            if (index++ > 0) width.leftMargin = dp(12);
+            tiles.addView(tile, width);
+        }
+        addTop(body, horizontalStrip(tiles), 3);
+    }
+
+    private ImageView discoveryCover(CatalogSearch.Hit hit, BookCovers.Discovery online, int padding) {
+        ImageView cover = coverPlaceholder(padding);
+        String title = hit.workIsCollection ? hit.book.title : hit.workTitle;
+        BookCovers.Callback loaded = bitmap -> {
+            if (bitmap == null) return;
+            cover.setPadding(0, 0, 0, 0);
+            cover.setColorFilter(null);
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            cover.setImageBitmap(bitmap);
+        };
+        BookCovers.Request request = online == null
+                ? BookCovers.get(this).load(title, hit.book.author, null, hit.book.language, false, loaded)
+                : online.load(title, hit.book.author, hit.book.language, loaded);
+        discoveryCovers.add(request);
+        return cover;
+    }
+
+    private void cancelDiscoveryCovers() {
+        for (BookCovers.Request request : discoveryCovers) request.cancel();
+        discoveryCovers.clear();
+    }
+
+    private static String shortRating(CatalogDb.Rating rating) {
+        NumberFormat number = NumberFormat.getNumberInstance(new Locale("ru"));
+        number.setMaximumFractionDigits(2);
+        return "★ " + number.format(rating.score) + " / 10";
+    }
+
+    private void goCatalog(String text, int media, String genre, Integer order, boolean focus) {
+        dismissKeyboard();
+        boolean broadenScope = tab == TAB_DISCOVER && scopeId != null;
+        auxiliaryPage = 0;
+        if (genre != null) filterGenre = genre;
+        if (order != null) sortOrder = order;
+        mediaFilter = media;
+        if (text != null) {
+            authorFilter = "";
+            catalogQuery = "";
+            search.setText(text);
+        }
+        tab = TAB_CATALOG;
+        if (broadenScope) {
+            scopeId = null;
+            countActiveCatalogues();
+        }
+        updateBrowseControls();
+        resetSearch(false);
+        updateTab();
+        if (focus && catalogSize > 0) {
+            search.requestFocus();
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void showMenu(View anchor) {
+        showSettings();
+    }
+
+    private void showSettings() {
+        if (running != null) return;
+        dismissKeyboard();
+        auxiliaryPage = PAGE_SETTINGS;
+        updateTab();
+    }
+
+    private void showSources() {
+        if (running != null) return;
+        dismissKeyboard();
+        if (auxiliaryPage != PAGE_SOURCES) sourcesBack = auxiliaryPage;
+        auxiliaryPage = PAGE_SOURCES;
+        updateTab();
+    }
+
+    private void closeAuxiliary() {
+        auxiliaryPage = auxiliaryPage == PAGE_SOURCES ? sourcesBack : 0;
+        if (auxiliaryPage != PAGE_SOURCES) {
+            sourcesScreen = null;
+            auxiliaryPane.removeAllViews();
+        }
+        updateTab();
+    }
+
+    private void renderAuxiliary() {
+        if (auxiliaryPage == PAGE_SOURCES) {
+            if (sourcesScreen == null) {
+                auxiliaryPane.removeAllViews();
+                sourcesScreen = new SourcesScreen(this, appearance, this::closeAuxiliary, this::showAddSource,
+                        this::retryUnavailableSources, this::sourceActions);
+                auxiliaryPane.addView(sourcesScreen, new LinearLayout.LayoutParams(-1, -1));
+            }
+            refreshSourceScreen();
+            return;
+        }
+        sourcesScreen = null;
+        auxiliaryPane.removeAllViews();
+        LinearLayout header = horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(6), dp(20), dp(6));
+        ImageButton back = iconButton(R.drawable.ic_ui_back, "Назад", false);
+        back.setOnClickListener(view -> closeAuxiliary());
+        header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView heading = label("Настройки", 25, appearance.ink, false);
+        heading.setTypeface(Appearance.serif());
+        header.addView(heading);
+        auxiliaryPane.addView(header);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout options = vertical();
+        options.setPadding(dp(20), dp(2), dp(20), dp(20));
+        scroll.addView(options);
+        int count = sourceRegistry.all().size();
+        String[] themes = {"Как в системе", "Светлая", "Тёмная"};
+        addSettingsRow(options, "Источники книг", "Подключено: " + count, this::showSources);
+        addSettingsRow(options, "Оформление", themes[Appearance.preference(this)], this::showThemePicker);
+        addSettingsRow(options, "Цветовая гамма", Appearance.PALETTES[Appearance.palette(this)], this::showPalettePicker);
+        addSettingsRow(options, "Обложки онлайн", BookCovers.enabled(this) ? "Включены" : "Только сохранённые",
+                this::showCoversSetting);
+        BackgroundRatings.Settings ratings = BackgroundRatings.settings(this);
+        String ratingConditions = (ratings.wifiOnly ? "Только Wi‑Fi" : "Любая сеть")
+                + (ratings.requiresCharging ? " · Только на зарядке" : " · От батареи и на зарядке");
+        addSettingsRow(options, "Автообновление оценок", ratings.enabled ? ratingConditions : "Выключено",
+                this::showBackgroundRatingsSetting);
+        addSettingsRow(options, "Конвертировать локальный FB2", "EPUB или TXT", () -> pick(PICK_FB2));
+        auxiliaryPane.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
+    private void addSettingsRow(LinearLayout parent, String title, String detail, Runnable action) {
+        LinearLayout row = horizontal();
+        row.setMinimumHeight(dp(64));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(3), dp(9), dp(3), dp(9));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
+                round(Color.WHITE, 11, 0)));
+        LinearLayout copy = vertical();
+        copy.addView(label(title, 15, appearance.ink, true));
+        addTop(copy, label(detail, 12, appearance.muted, false), 2);
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView arrow = icon(R.drawable.ic_ui_next, appearance.accent);
+        row.addView(arrow, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        row.setFocusable(true);
+        row.setContentDescription(title + ", " + detail);
+        row.setOnClickListener(view -> {
+            if (running == null) action.run();
+        });
+        parent.addView(row);
+        View divider = new View(this);
+        divider.setBackgroundColor(appearance.surfaceOutline);
+        parent.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+    }
+
+    private void refreshSourceScreen() {
+        if (auxiliaryPage == PAGE_SOURCES && sourcesScreen != null) {
+            sourcesScreen.update(sourceRegistry.all(), this::sourceStatus, hasUnavailableSources());
+        }
+    }
+
+    private String sourceStatus(SourceRegistry.Source entry) {
+        if (entry.opds()) return "Подключён";
+        IndexedSource indexed = indexedSource(entry.id);
+        String status = automaticIndex.status(entry.id);
+        String count = indexed == null ? "" : number(indexed.count) + " записей";
+        if (status == null) return count.isEmpty() ? "Подготовка каталога" : count;
+        return count.isEmpty() ? status : count + " · " + status;
+    }
+
+    private boolean hasUnavailableSources() {
+        for (SourceRegistry.Source entry : sourceRegistry.all()) {
+            if (!entry.opds() && automaticIndex.status(entry.id) != null && !automaticIndex.processing(entry.id)) return true;
+        }
+        return false;
+    }
+
+    private void retryUnavailableSources() {
+        List<SourceRegistry.Source> retry = new ArrayList<>();
+        for (SourceRegistry.Source entry : sourceRegistry.all()) {
+            if (!entry.opds() && automaticIndex.status(entry.id) != null && !automaticIndex.processing(entry.id)) retry.add(entry);
+        }
+        automaticIndex.retryAll(retry);
+    }
+
+    private void showAddSource() {
+        if (running != null || sourcePicker != null) return;
+        Dialog sheet = new Dialog(this, appearance.theme);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        sheet.setCanceledOnTouchOutside(true);
+        LinearLayout panel = vertical();
+        GradientDrawable shape = round(appearance.card, 0, appearance.surfaceOutline);
+        float radius = dp(25);
+        shape.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+        panel.setPadding(dp(20), dp(9), dp(20), dp(14));
+        panel.setBackground(shape);
+        View grip = new View(this);
+        grip.setBackground(round(appearance.outline, 4, 0));
+        LinearLayout.LayoutParams gripSize = new LinearLayout.LayoutParams(dp(31), dp(4));
+        gripSize.gravity = Gravity.CENTER_HORIZONTAL;
+        panel.addView(grip, gripSize);
+        LinearLayout heading = horizontal();
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("Добавить источник", 24, appearance.ink, false);
+        title.setTypeface(Appearance.serif());
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton close = iconButton(R.drawable.ic_ui_close, "Закрыть", true);
+        close.setOnClickListener(view -> sheet.dismiss());
+        heading.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        addTop(panel, heading, 8);
+
+        addSettingsRow(panel, "Архив ZIP, .torrent или список magnet", "Выбрать файл", () -> {
+            sheet.dismiss();
+            pick(PICK_TORRENT);
+        });
+        addSettingsRow(panel, "Magnet-ссылка", "Вставить ссылку", () -> {
+            sheet.dismiss();
+            askMagnet();
+        });
+        addSettingsRow(panel, "Каталог OPDS", "Указать адрес", () -> {
+            sheet.dismiss();
+            showOpdsForm();
+        });
+        Window window = sheet.getWindow();
+        if (window == null) return;
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setDimAmount(0.6f);
+        window.setGravity(Gravity.BOTTOM);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            panel.setOnApplyWindowInsetsListener((view, insets) -> {
+                Insets bounds = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(dp(20) + bounds.left, dp(9), dp(20) + bounds.right, dp(14) + bounds.bottom);
+                return insets;
+            });
+        }
+        sheet.setContentView(panel);
+        sourcePicker = sheet;
+        sheet.setOnDismissListener(dialog -> {
+            if (sourcePicker == sheet) sourcePicker = null;
+        });
+        sheet.show();
+        window.setLayout(-1, -2);
+    }
+
+    private void showCoversSetting() {
+        new AlertDialog.Builder(this).setTitle("Обложки онлайн")
+                .setSingleChoiceItems(new String[]{"Загружать в подборках и карточках", "Использовать сохранённые"},
+                        BookCovers.enabled(this) ? 0 : 1, (dialog, choice) -> {
+                            BookCovers.setEnabled(this, choice == 0);
+                            dialog.dismiss();
+                            if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
+                        }).setNegativeButton("Закрыть", null).show();
+    }
+
+    private void showBackgroundRatingsSetting() {
+        BackgroundRatings.Settings current = BackgroundRatings.settings(this);
+        LinearLayout options = vertical();
+        options.setPadding(dp(22), dp(6), dp(22), dp(8));
+        Switch enabled = new Switch(this);
+        enabled.setText("Обновлять в фоне");
+        enabled.setChecked(current.enabled);
+        enabled.setMinHeight(dp(48));
+        options.addView(enabled, new LinearLayout.LayoutParams(-1, -2));
+
+        addTop(options, label("Сеть", 13, appearance.muted, true), 12);
+        RadioGroup networks = new RadioGroup(this);
+        RadioButton any = new RadioButton(this);
+        any.setId(View.generateViewId());
+        any.setText("Любая сеть");
+        any.setMinHeight(dp(48));
+        networks.addView(any);
+        RadioButton wifi = new RadioButton(this);
+        wifi.setId(View.generateViewId());
+        wifi.setText("Только Wi‑Fi");
+        wifi.setMinHeight(dp(48));
+        networks.addView(wifi);
+        networks.check(current.wifiOnly ? wifi.getId() : any.getId());
+        options.addView(networks);
+
+        CheckBox charging = new CheckBox(this);
+        charging.setText("Только на зарядке");
+        charging.setChecked(current.requiresCharging);
+        charging.setMinHeight(dp(48));
+        addTop(options, charging, 8);
+
+        Runnable syncControls = () -> {
+            boolean available = enabled.isChecked();
+            any.setEnabled(available);
+            wifi.setEnabled(available);
+            charging.setEnabled(available);
+        };
+        enabled.setOnCheckedChangeListener((view, checked) -> syncControls.run());
+        syncControls.run();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(options);
+        new AlertDialog.Builder(this)
+                .setTitle("Автообновление оценок")
+                .setView(scroll)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", (dialog, which) -> {
+                    BackgroundRatings.configure(this, enabled.isChecked(), wifi.isChecked(), charging.isChecked());
+                    if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
+                }).show();
+    }
+
+    private IndexedSource indexedSource(String id) {
+        for (IndexedSource entry : indexedSources) {
+            if (entry.source.id.equals(id)) return entry;
+        }
+        return null;
+    }
+
+    private void chooseSearchScope() {
+        List<IndexedSource> ready = indexedSources;
+        List<String> labels = new ArrayList<>();
+        labels.add("Все библиотеки");
+        int checked = 0;
+        for (IndexedSource entry : ready) {
+            labels.add(entry.source.name);
+            if (entry.source.id.equals(scopeId)) checked = labels.size() - 1;
+        }
+        new AlertDialog.Builder(this).setTitle("Где искать")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
+                    dialog.dismiss();
+                    selectScope(index == 0 ? null : ready.get(index - 1).source.id);
+                }).setNeutralButton("Источники", (dialog, index) -> showSources())
+                .setNegativeButton("Закрыть", null).show();
+    }
+
+    private void selectScope(String id) {
+        scopeId = id;
+        setIndexedSources(indexedSources);
+    }
+
+    private void sourceActions(SourceRegistry.Source target) {
+        if (target.opds()) {
+            new AlertDialog.Builder(this).setTitle(target.name)
+                    .setItems(new String[]{"Открыть каталог", "Отключить источник"}, (dialog, index) -> {
+                        if (index == 0) openOpds(target);
+                        else disconnect(target);
+                    }).setNegativeButton("Назад", (dialog, index) -> showSources()).show();
+            return;
+        }
+        List<String> actions = new ArrayList<>();
+        actions.add(indexedSource(target.id) == null ? "Запустить автоиндексацию" : "Показать книги источника");
+        actions.add("Добавить .torrent или ZIP к источнику");
+        if (!target.magnets.isEmpty()) actions.add("Подключить magnet · " + target.magnets.size());
+        if (!target.parts.isEmpty()) {
+            actions.add("Импортировать INPX с телефона");
+            actions.add("Выбрать индекс из раздачи");
+        }
+        actions.add("Отключить источник");
+        new AlertDialog.Builder(this).setTitle(target.name)
+                .setItems(actions.toArray(new String[0]), (dialog, index) -> {
+                    String selected = actions.get(index);
+                    if (index == 0) {
+                        if (indexedSource(target.id) == null) automaticIndex.retry(target);
+                        else {
+                            auxiliaryPage = 0;
+                            tab = TAB_CATALOG;
+                            selectScope(target.id);
+                            updateTab();
+                        }
+                    } else if (index == 1) {
+                        nextPartSource = target.id;
+                        pick(PICK_SOURCE_PART);
+                    } else if (selected.startsWith("Подключить magnet")) {
+                        showMagnets(target);
+                    } else if (selected.startsWith("Импортировать INPX")) {
+                        openTorrentLibrary(target, () -> pick(PICK_INDEX));
+                    } else if (selected.startsWith("Выбрать индекс")) {
+                        openTorrentLibrary(target, () -> chooseLibraryIndex(library));
+                    } else {
+                        disconnect(target);
+                    }
+                }).setNegativeButton("Назад", (dialog, index) -> showSources()).show();
+    }
+
+    private void disconnect(SourceRegistry.Source target) {
+        new AlertDialog.Builder(this).setTitle("Отключить источник?")
+                .setMessage("«" + target.name + "» исчезнет из списка источников. Скачанные файлы останутся на телефоне.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Отключить", (dialog, index) -> run("Отключаю источник…", task -> {
+                    sourceRegistry.disconnect(target.id);
+                    automaticIndex.cancel(target.id);
+                    if (target.id.equals(preferences.getString("active-source-v2", null))
+                            || (library != null && target.id.equals(library.source.id))) {
+                        preferences.edit().remove("active-source-v2").remove("source").commit();
+                    }
+                    post(() -> {
+                        if (library != null && target.id.equals(library.source.id)) library = null;
+                        if (target.id.equals(scopeId)) scopeId = null;
+                        refreshCatalogues();
+                    });
+                    task.success("Источник отключён.", this::showSources);
+                })).show();
+    }
+
+    private void showThemePicker() {
+        int current = Appearance.preference(this);
+        new AlertDialog.Builder(this)
+                .setTitle("Оформление")
+                .setSingleChoiceItems(new String[]{"Как в системе", "Светлое", "Тёмное"}, current, (dialog, choice) -> {
+                    Appearance.setPreference(this, choice);
+                    dialog.dismiss();
+                    if (appearance.dark != Appearance.resolve(this).dark) recreate();
+                }).setNegativeButton("Отмена", null).show();
+    }
+
+    private void showPalettePicker() {
+        int current = Appearance.palette(this);
+        new AlertDialog.Builder(this).setTitle("Цветовая гамма")
+                .setSingleChoiceItems(Appearance.PALETTES, current, (dialog, choice) -> {
+                    Appearance.setPalette(this, choice);
+                    dialog.dismiss();
+                    if (current != choice) recreate();
+                }).setNegativeButton("Отмена", null).show();
+    }
+
+    private EditText field(LinearLayout body, String hint, int inputType) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(hint);
+        input.setInputType(inputType);
+        addTop(body, input, 6);
+        return input;
+    }
+
+    private void showOpdsForm() {
+        LinearLayout form = vertical();
+        form.setPadding(dp(22), dp(8), dp(22), dp(7));
+        EditText title = field(form, "Название (необязательно)", InputType.TYPE_CLASS_TEXT);
+        EditText address = field(form, "https://…/opds", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText user = field(form, "Логин (необязательно)", InputType.TYPE_CLASS_TEXT);
+        EditText password = field(form, "Пароль (необязательно)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Добавить OPDS").setView(form)
+                .setNegativeButton("Отмена", null).setPositiveButton("Добавить", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            try {
+                SourceRegistry.Source entry = sourceRegistry.addOpds(title.getText().toString(),
+                        address.getText().toString(), user.getText().toString(), password.getText().toString());
+                dialog.dismiss();
+                openOpds(entry);
+            } catch (IOException invalid) {
+                address.setError(invalid.getMessage());
+            }
+        });
+    }
+
+    private void openOpds(SourceRegistry.Source entry) {
+        Intent intent = new Intent(this, OpdsActivity.class).putExtra(OpdsActivity.EXTRA_URL, entry.url)
+                .putExtra(OpdsActivity.EXTRA_NAME, entry.name)
+                .putExtra(OpdsActivity.EXTRA_USERNAME, entry.username)
+                .putExtra(OpdsActivity.EXTRA_PASSWORD, entry.password);
+        startActivity(intent);
+    }
+
+    private void askMagnet() {
+        LinearLayout form = vertical();
+        form.setPadding(dp(22), dp(7), dp(22), dp(7));
+        EditText input = field(form, "magnet:?xt=…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Подключить magnet").setView(form)
+                .setNegativeButton("Отмена", null).setPositiveButton("Подключить", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            List<TorrentCollectionImport.Source> links = TorrentCollectionImport.parseMagnets(
+                    input.getText().toString(), "", "");
+            if (links.size() != 1) {
+                input.setError("Вставь одну magnet-ссылку.");
+                return;
+            }
+            dialog.dismiss();
+            run("Подключаю источник…", task -> {
+                List<SourceRegistry.Source> added = sourceRegistry.addBundle(links, null);
+                automaticIndex.enqueue(added);
+                task.success("Источник добавлен.", () -> selectScope(null));
+            });
+        });
+    }
+
+    private void showMagnets(SourceRegistry.Source target) {
+        if (target.magnets.isEmpty()) return;
+        String[] labels = new String[target.magnets.size()];
+        for (int i = 0; i < labels.length; i++) {
+            List<TorrentCollectionImport.Source> parsed = TorrentCollectionImport.parseMagnets(target.magnets.get(i), "", "");
+            labels[i] = parsed.isEmpty() ? "Раздача " + (i + 1) : parsed.get(0).title;
+        }
+        new AlertDialog.Builder(this).setTitle("Дополнения magnet").setItems(labels, (dialog, choice) ->
+                resolveMagnet(target, target.magnets.get(choice), labels[choice]))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void resolveMagnet(SourceRegistry.Source target, String magnet, String title) {
+        run("Получаю список файлов от пиров…", task -> {
+            File staging = newOperationDirectory();
+            try {
+                File result = new File(staging, "magnet.torrent");
+                MagnetMetadata.resolve(magnet, result);
+                List<TorrentCollectionImport.Source> found = TorrentCollectionImport.discover(result,
+                        title + ".torrent", torrentFolder());
+                if (found.isEmpty() || found.get(0).meta == null) {
+                    throw new IOException("Не удалось прочитать полученные метаданные.");
+                }
+                SourceRegistry.Source connected = sourceRegistry.addResolved(target, magnet, found.get(0).reference);
+                automaticIndex.retry(connected);
+                task.success("Файлы раздачи получены.", null);
+            } finally {
+                deleteTree(staging);
+            }
+        });
+    }
+
+    private void updateIndexingLabel() {
+        if (indexingLabel == null) return;
+        refreshSourceScreen();
+        int all = 0;
+        int waiting = 0;
+        for (SourceRegistry.Source entry : sourceRegistry.all()) {
+            if (entry.opds()) continue;
+            all++;
+            if (automaticIndex.status(entry.id) != null && !automaticIndex.processing(entry.id)) waiting++;
+        }
+        boolean active = automaticIndex.active();
+        String text = active ? "Обновление библиотек · " + indexedSources.size() + " / " + all
+                : waiting > 0 ? "Источники с ошибками · " + waiting : "";
+        indexingLabel.setText(text);
+        indexingLabel.setVisibility(text.isEmpty() || tab != TAB_CATALOG || auxiliaryPage != 0 ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateBrowseControls() {
+        boolean ready = catalogSize > 0;
+        boolean authorPage = ready && !authorFilter.isEmpty();
+        IndexedSource scoped = indexedSource(scopeId);
+        sourceLabel.setText(authorPage ? "Книги автора · " + authorFilter
+                : !ready ? "Локальный каталог" : (scoped == null ? "Все библиотеки" : scoped.source.name)
+                + " · " + number(catalogSize) + " записей");
+        importButton.setVisibility(ready ? View.GONE : View.VISIBLE);
+        backToCatalog.setVisibility(authorPage ? View.VISIBLE : View.GONE);
+        catalogSearchBar.setVisibility(ready ? View.VISIBLE : View.GONE);
+        search.setHint(authorPage ? "Поиск по книгам автора" : "Название, автор или серия");
+        browseActions.setVisibility(ready ? View.VISIBLE : View.GONE);
+        currentSource.setVisibility(ready ? View.VISIBLE : View.GONE);
+        currentSource.setText(scoped == null ? "Библиотеки" : "Библиотека");
+        mediaButton.setVisibility(ready ? View.VISIBLE : View.GONE);
+        mediaButton.setText(mediaFilter == 1 ? "Текстовые книги" : mediaFilter == 2 ? "Аудиокниги" : "Текст и аудио");
+        randomButton.setEnabled(running == null);
+        boolean ratingSort = ready && sortOrder == CatalogDb.ORDER_RATING;
+        ratingsButton.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
+        ratingsButton.setEnabled(running == null);
+        ratingsHint.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
+        String applied = BrowseFiltersDialog.summary(filterLanguage, filterGenre, excludedGenres, sortOrder);
+        filtersButton.setText(applied.isEmpty() ? "Фильтры" : "Фильтры •");
+        activeFilters.setText(applied);
+        activeFilters.setVisibility(ready && !applied.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void showAuthor(String author) {
+        if (catalogSize == 0 || author.equals(authorFilter)) return;
+        tab = TAB_CATALOG;
+        auxiliaryPage = 0;
+        if (authorFilter.isEmpty()) catalogQuery = query;
+        authorFilter = author;
+        updateBrowseControls();
+        search.setText("");
+        resetSearch(false);
+        updateTab();
+        dismissKeyboard();
+    }
+
+    private void leaveAuthor() {
+        authorFilter = "";
+        updateBrowseControls();
+        search.setText(catalogQuery);
+        resetSearch(false);
+    }
+
+    private void dismissKeyboard() {
+        View focused = getCurrentFocus();
+        View target = focused != null ? focused : root;
+        if (target != null && target.getWindowToken() != null) {
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(target.getWindowToken(), 0);
+        }
+        if (focused instanceof EditText) focused.clearFocus();
+    }
+
+    private void showFilters() {
+        if (catalogSize == 0) return;
+        dismissKeyboard();
+        List<CatalogSearch.Source> targets = searchSources();
+        filtersButton.setEnabled(false);
+        searches.execute(() -> {
+            try {
+                Set<String> languages = new LinkedHashSet<>();
+                Set<String> genres = new LinkedHashSet<>();
+                for (CatalogSearch.Source target : targets) {
+                    languages.addAll(target.database.languages(target.sourceKey));
+                    genres.addAll(target.database.genres(target.sourceKey));
+                }
+                post(() -> {
+                    filtersButton.setEnabled(true);
+                    if (catalogSize == 0) return;
+                    new BrowseFiltersDialog(this, appearance, new ArrayList<>(languages), new ArrayList<>(genres),
+                            filterLanguage, filterGenre,
+                            excludedGenres, sortOrder, (language, genre, excluded, order) -> {
+                                filterLanguage = language;
+                                filterGenre = genre;
+                                excludedGenres = new LinkedHashSet<>(excluded);
+                                sortOrder = order;
+                                SharedPreferences.Editor edits = preferences.edit().putString("filter-language", language)
+                                        .putString("filter-genre", genre)
+                                        .putStringSet("filter-genre-excluded", new LinkedHashSet<>(excludedGenres))
+                                        .putInt("sort-order", order);
+                                edits.apply();
+                                updateBrowseControls();
+                                resetSearch(false);
+                            }).show();
+                });
+            } catch (RuntimeException error) {
+                post(() -> {
+                    filtersButton.setEnabled(true);
+                    if (running == null) showStatus("Не удалось загрузить фильтры каталога.", true, null);
+                });
+            }
+        });
+    }
+
+    private void findRandom() {
+        if (running != null || catalogSize == 0) return;
+        dismissKeyboard();
+        List<CatalogSearch.Source> targets = searchSources();
+        CatalogSearch.Query criteria = searchCriteria(CatalogDb.ORDER_RANDOM);
+        int generation = searchGeneration;
+        randomButton.setEnabled(false);
+        details.execute(() -> {
+            try {
+                CatalogSearch.Hit hit = CatalogSearch.random(targets, criteria);
+                post(() -> {
+                    randomButton.setEnabled(running == null);
+                    if (generation != searchGeneration || running != null) return;
+                    if (hit == null) showStatus("По выбранным условиям книг нет.", false, null);
+                    else chooseDownload(hit);
+                });
+            } catch (RuntimeException error) {
+                post(() -> {
+                    randomButton.setEnabled(running == null);
+                    if (running == null) showStatus("Не удалось выбрать книгу.", true, null);
+                });
+            }
+        });
+    }
+
+    private void resetSearch(boolean delay) {
+        searchGeneration++;
+        main.removeCallbacks(searchDebounce);
+        paging = false;
+        hasMore = catalogSize > 0;
+        if (searchPages != null) searchPages.cancel();
+        searchPages = null;
+        books.clear();
+        bookHits.clear();
+        adapter.notifyDataSetChanged();
+        showResults();
+        if (delay) main.postDelayed(searchDebounce, 220);
+        else loadPage();
+    }
+
+    private CatalogSearch.Query searchCriteria(int order) {
+        return new CatalogSearch.Query(query, authorFilter, filterLanguage, filterGenre, excludedGenres, order, mediaFilter);
+    }
+
+    private void loadPage() {
+        if (tab != TAB_CATALOG || auxiliaryPage != 0 || paging || !hasMore || isDestroyed()) return;
+        paging = true;
+        int generation = searchGeneration;
+        if (searchPages == null) {
+            CatalogSearch.Query criteria = searchCriteria(sortOrder);
+            IndexedSource scoped = indexedSource(scopeId);
+            BackgroundRatings.prioritize(this, criteria, scoped == null ? null : scoped.searchable.sourceKey);
+            searchPages = new CatalogSearch.Pages(searchSources(), criteria, bookDetails::isbn);
+        }
+        CatalogSearch.Pages pages = searchPages;
+        showResults();
+        searches.execute(() -> {
+            if (generation != searchGeneration) return;
+            try {
+                List<CatalogSearch.Hit> result = pages.next(PAGE_SIZE);
+                boolean more = pages.hasMore();
+                post(() -> {
+                    if (generation != searchGeneration) return;
+                    paging = false;
+                    hasMore = more;
+                    for (CatalogSearch.Hit hit : result) {
+                        books.add(hit.book);
+                        bookHits.put(hit.book, hit);
+                    }
+                    adapter.notifyDataSetChanged();
+                    showResults();
+                });
+            } catch (RuntimeException error) {
+                if (generation != searchGeneration) return;
+                Log.e("KnigoTorrent", "Catalog search", error);
+                post(() -> {
+                    if (generation != searchGeneration) return;
+                    paging = false;
+                    hasMore = false;
+                    showResults();
+                    if (running == null) showStatus("Не удалось прочитать каталог.", true, null);
+                });
+            }
+        });
+    }
+
+    private void showResults() {
+        if (!books.isEmpty()) {
+            list.setVisibility(View.VISIBLE);
+            emptyPanel.setVisibility(View.GONE);
+            return;
+        }
+        list.setVisibility(View.GONE);
+        emptyPanel.setVisibility(View.VISIBLE);
+        if (restoringLibrary) {
+            emptyTitle.setText("Открываю сохранённый каталог…");
+            emptyDetail.setText("");
+        } else if (catalogSize == 0) {
+            boolean scanning = automaticIndex.active();
+            emptyTitle.setText(scanning ? "Готовлю библиотеки к поиску" : "Добавь архив с источниками");
+            emptyDetail.setText(scanning ? "Книги появятся здесь по мере индексации."
+                    : "Выбери ZIP или .torrent. OPDS можно добавить в настройках.");
+        } else if (paging || hasMore) {
+            emptyTitle.setText("Поиск…");
+            emptyDetail.setText("");
+        } else {
+            emptyTitle.setText("Книги не найдены");
+            emptyDetail.setText(!filterLanguage.isEmpty() || !filterGenre.isEmpty() || !excludedGenres.isEmpty()
+                    ? "Попробуй изменить язык, жанр или чёрный список в фильтрах."
+                    : "Попробуй часть названия, фамилию автора или серию.");
+        }
+    }
+
+    private void pick(int action) {
+        if (running != null) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(intent, action);
+        } catch (ActivityNotFoundException error) {
+            showStatus("Android не нашёл приложение для выбора файлов.", true, null);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            if (request == SAVE_DOCUMENT) discardPending();
+            return;
+        }
+        Uri uri = data.getData();
+        switch (request) {
+            case PICK_TORRENT: importBundle(uri, null); break;
+            case PICK_SOURCE_PART:
+                String destination = nextPartSource;
+                nextPartSource = null;
+                if (destination != null) importBundle(uri, destination);
+                break;
+            case PICK_INDEX: importIndex(uri); break;
+            case PICK_FB2: chooseLocalFormat(uri); break;
+            case SAVE_DOCUMENT: savePending(uri, data.getFlags()); break;
+            default: break;
+        }
+    }
+
+    private void importBundle(Uri input, String mergeInto) {
+        if (bookCard != null) bookCard.close();
+        run("Ищу библиотеки в файле…", task -> {
+            File staging = newOperationDirectory();
+            try {
+                File bundle = new File(staging, "source");
+                copyDocument(input, bundle, TorrentCollectionImport.MAX_COLLECTION_BYTES);
+                List<TorrentCollectionImport.Source> found = TorrentCollectionImport.discover(bundle,
+                        documentName(input), torrentFolder(), count -> task.transfer("Найдено файлов источников · " + count));
+                List<SourceRegistry.Source> connected = sourceRegistry.addBundle(found, mergeInto);
+                if (connected.isEmpty()) {
+                    throw new IOException("Не найдено раздач, которые можно подключить.");
+                }
+                int skipped = 0;
+                for (TorrentCollectionImport.Source entry : found) {
+                    if (entry.issue != null) skipped++;
+                }
+                automaticIndex.enqueue(connected);
+                String note = skipped == 0 ? null : "Подключено источников · " + connected.size()
+                        + " · файлов с ошибками · " + skipped;
+                task.success(note, () -> {
+                    if (mergeInto == null) {
+                        tab = TAB_CATALOG;
+                        selectScope(null);
+                        updateTab();
+                    }
+                    refreshCatalogues();
+                });
+            } finally {
+                deleteTree(staging);
+            }
+        });
+    }
+
+    private void openTorrentLibrary(SourceRegistry.Source target, Runnable after) {
+        if (bookCard != null) bookCard.close();
+        run("Открываю источник…", task -> {
+            TorrentLibrary opened = new TorrentLibrary(target, torrentFolder());
+            task.success(null, () -> {
+                library = opened;
+                after.run();
+            });
+        });
+    }
+
+    private void chooseLibraryIndex(TorrentLibrary opened) {
+        library = opened;
+        run("Проверяю доступные индексы…", task -> {
+            File staging = newOperationDirectory();
+            try {
+                List<TorrentLibrary.Member> options = opened.indices(part ->
+                        ranges(task, part.file, part.meta, staging, "Оглавление образа", true), true);
+                if (options.isEmpty()) {
+                    task.success("В раздаче нет файла INPX. Его можно выбрать с телефона.", () -> pick(PICK_INDEX));
+                    return;
+                }
+                String[] names = new String[options.size()];
+                for (int i = 0; i < names.length; i++) names[i] = options.get(i).name();
+                task.success("Найдено индексов: " + options.size() + ".", () ->
+                        new AlertDialog.Builder(this).setTitle("Выбрать INPX").setItems(names, (dialog, selection) -> {
+                            run("Читаю выбранный индекс…", indexTask -> {
+                                File temp = newOperationDirectory();
+                                try {
+                                    downloadLibraryIndex(indexTask, opened, options.get(selection), temp);
+                                } finally {
+                                    deleteTree(temp);
+                                }
+                            });
+                        }).setNegativeButton("Отмена", null).show());
+            } finally {
+                deleteTree(staging);
+            }
+        });
+    }
+
+    private void downloadLibraryIndex(Task task, TorrentLibrary opened, TorrentLibrary.Member index, File staging)
+            throws IOException {
+        if (index.size > MAX_INDEX_BYTES) throw new IOException("Индекс слишком большой.");
+        File raw = File.createTempFile("catalog-", ".inpx", staging);
+        try (TorrentRanges data = ranges(task, index.part.file, index.part.meta, staging, "Индекс", true);
+             OutputStream output = new FileOutputStream(raw)) {
+            index.copy(data, output);
+        }
+        installIndex(task, opened, raw);
+    }
+
+    private void importIndex(Uri input) {
+        TorrentLibrary opened = library;
+        if (opened == null) return;
+        run("Читаю каталог INPX…", task -> {
+            File staging = File.createTempFile("index-", ".inpx", getCacheDir());
+            try {
+                copyDocument(input, staging, MAX_INDEX_BYTES);
+                installIndex(task, opened, staging);
+            } finally {
+                staging.delete();
+            }
+        });
+    }
+
+    private void installIndex(Task task, TorrentLibrary opened, File index) throws IOException {
+        task.update("Индексирую книги для офлайн-поиска…");
+        automaticIndex.cancel(opened.source.id);
+        String key = opened.primary.meta.key;
+        long count = database(key).replaceCatalog(key, index, opened.directBooks());
+        automaticIndex.markManual(opened.source.id);
+        CatalogStores.recordKey(this, opened.source.id, key);
+        task.success("Каталог готов · " + number(count) + " книг.", () -> {
+            resetSearch(false);
+            refreshCatalogues();
+        });
+    }
+
+    private void chooseDownload(Inpx.Book book) {
+        chooseDownload(bookHits.get(book));
+    }
+
+    private void chooseDownload(CatalogSearch.Hit hit) {
+        if (hit == null || running != null) return;
+        dismissKeyboard();
+        if (bookCard != null) bookCard.close();
+        int request = ++cardRequest;
+        List<CatalogSearch.Source> connected = allSearchSources();
+        details.execute(() -> {
+            if (request != cardRequest) return;
+            try {
+                List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, hit, bookDetails::isbn);
+                String hitLanguage = BookLanguages.key(hit.book.language);
+                List<CatalogSearch.Hit> sameLanguage = new ArrayList<>();
+                List<CatalogSearch.Hit> fb2 = new ArrayList<>();
+                for (CatalogSearch.Hit candidate : variants) {
+                    if (!hitLanguage.equals(BookLanguages.key(candidate.book.language))) continue;
+                    sameLanguage.add(candidate);
+                    if (BookMedia.convertible(candidate.book)) fb2.add(candidate);
+                }
+                CatalogSearch.Hit textAnchor = DownloadOptions.preferred(fb2.isEmpty() ? sameLanguage : fb2, false, null);
+                CatalogSearch.Hit anchor = textAnchor != null ? textAnchor : DownloadOptions.preferred(sameLanguage, true, null);
+                if (anchor == null) anchor = hit;
+                Inpx.Book anchorBook = anchor.book;
+                CatalogSearch.Source seriesSource = anchor.source;
+                String key = anchor.sourceKey;
+                boolean needsMetadata = database(key).needsMetadataBackfill(key);
+                BookCardDialog.WorkChoices options = workChoices(connected, variants, anchorBook, key);
+                post(() -> {
+                    if (request != cardRequest || running != null) return;
+                    bookCard = new BookCardDialog(this, appearance,
+                            (book, result) -> requestSeries(key, book, result),
+                            (book, progress, result) -> requestAnnotation(seriesSource.sourceId, key, book, progress, result),
+                            (book, number, result) -> saveBookNumber(key, book, number, result),
+                            (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor,
+                            (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
+                            () -> chooseLibraryIndexForSource(seriesSource.sourceId));
+                    bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(seriesSource, book, callback));
+                    bookCard.show(anchorBook, options);
+                });
+            } catch (RuntimeException error) {
+                post(() -> {
+                    if (request == cardRequest && running == null) {
+                        showStatus(safeMessage(error, "Не удалось открыть источник книги."), true, null);
+                    }
+                });
+            }
+        });
+    }
+
+    private void loadSeriesChoices(CatalogSearch.Source seriesSource, Inpx.Book book,
+                                   Consumer<BookCardDialog.WorkChoices> callback) {
+        List<CatalogSearch.Source> connected = allSearchSources();
+        details.execute(() -> {
+            try {
+                List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, seriesSource, book, bookDetails::isbn);
+                if (variants.isEmpty()) {
+                    post(() -> callback.accept(null));
+                    return;
+                }
+                BookCardDialog.WorkChoices options = workChoices(connected, variants, book, seriesSource.sourceKey);
+                post(() -> callback.accept(options));
+            } catch (RuntimeException error) {
+                Log.w("KnigoTorrent", "Series edition choices unavailable", error);
+                post(() -> callback.accept(null));
+            }
+        });
+    }
+
+    private void chooseLibraryIndexForSource(String sourceId) {
+        SourceRegistry.Source entry = sourceRegistry.find(sourceId);
+        if (entry != null) openTorrentLibrary(entry, () -> chooseLibraryIndex(library));
+        else showStatus("Источник книги отключён.", true, null);
+    }
+
+    private Map<String, TorrentLibrary> openWorkSources(List<CatalogSearch.Hit> variants) {
+        Map<String, TorrentLibrary> sources = new LinkedHashMap<>();
+        for (CatalogSearch.Hit candidate : variants) {
+            if (sources.containsKey(candidate.sourceId)) continue;
+            TorrentLibrary opened = null;
+            try {
+                opened = openDownloadSource(candidate);
+            } catch (IOException error) {
+                Log.w("KnigoTorrent", "Work variant metadata unavailable");
+            }
+            sources.put(candidate.sourceId, opened);
+        }
+        return sources;
+    }
+
+    private static Predicate<CatalogSearch.Hit> bookRoute(Map<String, TorrentLibrary> sources) {
+        return candidate -> {
+            TorrentLibrary source = sources.get(candidate.sourceId);
+            return source != null && source.hasBookRoute(candidate.book);
+        };
+    }
+
+    private BookCardDialog.WorkChoices workChoices(List<CatalogSearch.Source> connected,
+                                                   List<CatalogSearch.Hit> variants, Inpx.Book book, String key) {
+        CatalogSearch.Hit first = variants.get(0);
+        SeriesOrder.CollectionEdition edition = first.collection;
+        List<ShelfFiles.Item> shelf = ShelfFiles.items(this);
+        List<BookCardDialog.LanguageChoice> languages = languageChoices(variants, shelf, edition);
+        List<BookCardDialog.CollectionChoice> collections = new ArrayList<>();
+        if (edition == null) {
+            for (CatalogSearch.CollectedEdition collection :
+                    CatalogSearch.collections(connected, book, key, bookDetails::isbn)) {
+                SeriesOrder.CollectionEdition proof = collection.hits.get(0).collection;
+                String contents = String.join(" · ", collection.contents);
+                for (BookCardDialog.LanguageChoice choice : languageChoices(collection.hits, shelf, proof)) {
+                    collections.add(new BookCardDialog.CollectionChoice(collection.title, contents, choice));
+                }
+            }
+        }
+        String title = edition != null ? edition.title : first.workTitle;
+        String contents = edition == null ? "" : String.join(" · ", edition.contents);
+        return new BookCardDialog.WorkChoices(title, languages, bookDetails.isbn(key, book), collections, contents);
+    }
+
+    private List<BookCardDialog.LanguageChoice> languageChoices(List<CatalogSearch.Hit> variants,
+                                                                List<ShelfFiles.Item> shelf,
+                                                                SeriesOrder.CollectionEdition edition) {
+        Map<String, List<CatalogSearch.Hit>> byLanguage = new LinkedHashMap<>();
+        for (CatalogSearch.Hit variant : variants) {
+            byLanguage.computeIfAbsent(BookLanguages.key(variant.book.language), unused -> new ArrayList<>()).add(variant);
+        }
+        List<BookCardDialog.LanguageChoice> languages = new ArrayList<>();
+        for (Map.Entry<String, List<CatalogSearch.Hit>> entry : byLanguage.entrySet()) {
+            languages.add(languageChoices(entry.getKey(), entry.getValue(), shelf, edition));
+        }
+        return languages;
+    }
+
+    private BookCardDialog.LanguageChoice languageChoices(String language, List<CatalogSearch.Hit> variants,
+                                                           List<ShelfFiles.Item> shelf,
+                                                           SeriesOrder.CollectionEdition edition) {
+        List<BookCardDialog.DownloadChoice> text = new ArrayList<>();
+        for (DownloadOptions.Choice option : DownloadOptions.choices(variants, false, null)) {
+            CatalogSearch.Hit preferred = option.candidates.get(0);
+            long size = option.operationFor(preferred) == Format.ORIGINAL ? preferred.book.size : 0L;
+            text.add(new BookCardDialog.DownloadChoice(option.label, option.extension, size,
+                    () -> download(option, language, edition)));
+        }
+        List<DownloadOptions.Choice> audio = DownloadOptions.choices(variants, true, null);
+        BookCardDialog.DownloadChoice audioChoice = null;
+        if (!audio.isEmpty()) {
+            DownloadOptions.Choice recording = audio.get(0);
+            Inpx.Book preferred = recording.candidates.get(0).book;
+            audioChoice = new BookCardDialog.DownloadChoice("Аудиокнига", BookMedia.extension(preferred.file),
+                    preferred.size, () -> download(recording, language, edition));
+        }
+        return new BookCardDialog.LanguageChoice(language, text, audioChoice,
+                openSaved(shelf, variants, language, edition));
+    }
+
+    private Runnable openSaved(List<ShelfFiles.Item> shelf, List<CatalogSearch.Hit> variants, String language,
+                               SeriesOrder.CollectionEdition edition) {
+        Set<String> identities = new LinkedHashSet<>();
+        for (CatalogSearch.Hit variant : variants) {
+            String author = authorKey(variant.book.author);
+            String displayTitle = variant.workIsCollection ? variant.book.title : variant.workTitle;
+            String title = CatalogDb.normalize(edition == null ? displayTitle : collectionFileTitle(edition));
+            if (title.isEmpty() || author.isEmpty()) continue;
+            identities.add(title + '\0' + author);
+            if (edition == null && !variant.workIsCollection) {
+                String localized = SeriesOrder.localizedBookTitle(variant.book,
+                        bookDetails.isbn(variant.sourceKey, variant.book));
+                if (!localized.isEmpty()) identities.add(CatalogDb.normalize(localized) + '\0' + author);
+            }
+        }
+        ShelfFiles.Item audio = null;
+        for (ShelfFiles.Item item : shelf) {
+            if (!language.equals(BookLanguages.key(item.language))
+                    || !identities.contains(CatalogDb.normalize(item.coverTitle) + '\0' + authorKey(item.author))) continue;
+            if (!item.audio()) return () -> shelfScreen.openSaved(item);
+            if (audio == null) audio = item;
+        }
+        ShelfFiles.Item savedAudio = audio;
+        return savedAudio == null ? null : () -> shelfScreen.openSaved(savedAudio);
+    }
+
+    private static String authorKey(String name) {
+        String[] terms = CatalogDb.normalize(name).split(" +");
+        java.util.Arrays.sort(terms);
+        return String.join(" ", terms);
+    }
+
+    private TorrentLibrary openDownloadSource(CatalogSearch.Hit hit) throws IOException {
+        return openDownloadSource(hit.sourceId);
+    }
+
+    private TorrentLibrary openDownloadSource(String sourceId) throws IOException {
+        SourceRegistry.Source source = sourceRegistry.find(sourceId);
+        if (source == null) throw new IOException("Источник книги отключён.");
+        return new TorrentLibrary(source, torrentFolder());
+    }
+
+    private void loadRatings() {
+        if (running != null || catalogSize == 0) return;
+        dismissKeyboard();
+        List<CatalogSearch.Source> targets = searchSources();
+        CatalogSearch.Query criteria = searchCriteria(sortOrder);
+        run("Ищу оценки…", task -> {
+            Map<CatalogSearch.Source, List<Inpx.Book>> candidates = new LinkedHashMap<>();
+            for (CatalogSearch.Source target : targets) {
+                TorrentRanges.checkInterrupted();
+                List<Inpx.Book> unchecked = target.database.unrated(target.sourceKey, criteria.text, criteria.author,
+                        criteria.language, criteria.genre, criteria.excluded, criteria.media, RATINGS_BATCH_SIZE);
+                if (!unchecked.isEmpty()) candidates.put(target, unchecked);
+            }
+            int found = 0;
+            int done = 0;
+            try {
+                for (int position = 0; position < RATINGS_BATCH_SIZE && done < RATINGS_BATCH_SIZE; position++) {
+                    for (Map.Entry<CatalogSearch.Source, List<Inpx.Book>> entry : candidates.entrySet()) {
+                        if (done == RATINGS_BATCH_SIZE) break;
+                        if (position >= entry.getValue().size()) continue;
+                        TorrentRanges.checkInterrupted();
+                        Inpx.Book candidate = entry.getValue().get(position);
+                        task.update("Проверяю оценки · " + candidate.title);
+                        CatalogSearch.Source target = entry.getKey();
+                        CatalogDb.Rating rating = BookRatings.fetch(bookDetails, target.sourceKey, candidate, null);
+                        target.database.saveRating(target.sourceKey, rating);
+                        if (rating.score != null) found++;
+                        done++;
+                    }
+                }
+            } finally {
+                if (done > 0) refreshRatingList();
+            }
+            task.success(candidates.isEmpty() ? "Для этого списка новых книг для проверки нет."
+                    : "Проверено книг: " + done + " · с оценкой: " + found, null);
+        });
+    }
+
+    private Runnable requestBookRating(String sourceKey, Inpx.Book book, boolean fetch,
+                                       BiConsumer<CatalogDb.Rating, String> result) {
+        if (isDestroyed()) return () -> {};
+        Task task = new Task(null);
+        (fetch ? ratingRequests : details).execute(() -> {
+            task.enter();
+            try {
+                if (task.cancelled) return;
+                CatalogDb catalog = database(sourceKey);
+                CatalogDb.Rating rating = catalog.rating(sourceKey, book);
+                if (!fetch && obsoleteUnmatched(rating)) rating = null;
+                if (fetch && shouldFetchRating(sourceKey, book, rating)) {
+                    CatalogDb.Rating previous = rating;
+                    try {
+                        rating = BookRatings.fetch(bookDetails, sourceKey, book, null);
+                    } catch (IOException error) {
+                        if (task.cancelled) return;
+                        replyRating(task, result, previous, safeMessage(error, "Не удалось получить оценку."));
+                        return;
+                    }
+                    if (catalog.saveRating(sourceKey, rating) > 0) {
+                        updateVisibleRating(sourceKey, book, previous, rating);
+                    } else {
+                        rating = catalog.rating(sourceKey, book);
+                    }
+                }
+                replyRating(task, result, rating, null);
+            } catch (RuntimeException error) {
+                replyRating(task, result, null, "Не удалось прочитать оценки.");
+            } finally {
+                task.exit();
+            }
+        });
+        return task::cancel;
+    }
+
+    private void replyRating(Task task, BiConsumer<CatalogDb.Rating, String> result,
+                             CatalogDb.Rating rating, String error) {
+        post(() -> {
+            if (!task.cancelled) result.accept(rating, error);
+        });
+    }
+
+    private boolean shouldFetchRating(String sourceKey, Inpx.Book book, CatalogDb.Rating rating) {
+        if (rating == null) return true;
+        if ("edition".equals(rating.provider)) {
+            return BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)) == null;
+        }
+        if (rating.score == null) return !"collection".equals(rating.provider);
+        long age = System.currentTimeMillis() - rating.checkedAt;
+        return age < 0 || age >= RATING_RECHECK;
+    }
+
+    private static boolean obsoleteUnmatched(CatalogDb.Rating rating) {
+        if (rating == null || rating.score != null) return false;
+        long age = System.currentTimeMillis() - rating.checkedAt;
+        return rating.provider.isEmpty() || CatalogDb.LEGACY_UNMATCHED_RATING.equals(rating.provider)
+                || (CatalogDb.UNMATCHED_RATING.equals(rating.provider)
+                && (age < 0 || age >= UNRATED_RECHECK));
+    }
+
+    private void updateVisibleRating(String key, Inpx.Book book, CatalogDb.Rating previous, CatalogDb.Rating rating) {
+        Double oldScore = previous == null ? null : previous.score;
+        if (oldScore == null && rating.score == null) return;
+        boolean rankChanged = !Objects.equals(oldScore, rating.score)
+                || (previous != null && previous.votes != rating.votes);
+        post(() -> {
+            if (rankChanged && sortOrder == CatalogDb.ORDER_RATING
+                    && searchSources().stream().anyMatch(source -> key.equals(source.sourceKey))) {
+                resetSearch(false);
+                return;
+            }
+            boolean changed = false;
+            for (Map.Entry<Inpx.Book, CatalogSearch.Hit> entry : bookHits.entrySet()) {
+                CatalogSearch.Hit shown = entry.getValue();
+                if (key.equals(shown.sourceKey) && shown.book.sameBook(book)) {
+                    entry.setValue(CatalogSearch.withRating(shown, rating));
+                    changed = true;
+                }
+            }
+            if (changed && tab == TAB_CATALOG) adapter.notifyDataSetChanged();
+        });
+    }
+
+    private void refreshRatingList() {
+        post(() -> {
+            resetSearch(false);
+            if (tab == TAB_DISCOVER) showDiscovery();
+        });
+    }
+
+    private void requestSeries(String key, Inpx.Book book, Consumer<SeriesOrder.Result> result) {
+        details.execute(() -> {
+            try {
+                List<Inpx.Book> all = new ArrayList<>();
+                List<Inpx.Book> page;
+                int offset = 0;
+                do {
+                    page = database(key).booksInSeries(key, book, 200, offset);
+                    offset += page.size();
+                    all.addAll(page);
+                } while (page.size() == 200 && !Thread.currentThread().isInterrupted());
+
+                for (String author : SeriesOrder.authorAliases(book)) {
+                    offset = 0;
+                    do {
+                        page = database(key).booksByAuthor(key, author, 200, offset);
+                        offset += page.size();
+                        all.addAll(page);
+                    } while (page.size() == 200 && !Thread.currentThread().isInterrupted());
+                }
+
+                Map<String, BookDetailsStore.OrderInfo> metadata = bookDetails.orderedMetadata(key);
+                SeriesOrder.Result arranged = SeriesOrder.arrange(book, all, candidate -> {
+                    BookDetailsStore.OrderInfo info = metadata.get(BookDetailsStore.key(candidate));
+                    return info == null ? null : info.manual;
+                }, candidate -> {
+                    BookDetailsStore.OrderInfo info = metadata.get(BookDetailsStore.key(candidate));
+                    return info == null ? null : info.embedded;
+                }, candidate -> {
+                    BookDetailsStore.OrderInfo info = metadata.get(BookDetailsStore.key(candidate));
+                    return info == null ? null : info.isbn;
+                }, candidate -> WorkIdentity.of("", candidate).collection);
+                post(() -> result.accept(arranged));
+            } catch (RuntimeException error) {
+                Log.e("KnigoTorrent", "Series lookup", error);
+                post(() -> result.accept(null));
+            }
+        });
+    }
+
+    private void saveBookNumber(String key, Inpx.Book book, BigDecimal number, Consumer<Boolean> result) {
+        details.execute(() -> {
+            try {
+                bookDetails.setManualNumber(key, book, number);
+                post(() -> result.accept(true));
+            } catch (RuntimeException error) {
+                Log.e("KnigoTorrent", "Book number update", error);
+                post(() -> result.accept(false));
+            }
+        });
+    }
+
+    private Runnable requestAnnotation(String sourceId, String key, Inpx.Book book,
+                                       Consumer<String> progress, BiConsumer<String, String> result) {
+        if (isDestroyed()) return () -> {};
+        cancelAnnotationTask();
+        Task task = new Task(progress);
+        annotationTask = task;
+        task.timeout = () -> {
+            if (annotationTask != task || task.cancelled || isDestroyed()) return;
+            cancelAnnotationTask();
+            result.accept(null, "Истекло время ожидания описания.");
+        };
+        main.postDelayed(task.timeout, ANNOTATION_DEADLINE_MILLIS);
+        annotations.execute(() -> {
+            task.enter();
+            try {
+                TorrentRanges.checkInterrupted();
+                String value = findAnnotation(task, sourceId, key, book);
+                post(() -> {
+                    if (!task.cancelled) result.accept(value, null);
+                });
+            } catch (Exception | LinkageError error) {
+                if (!task.cancelled) {
+                    String message = safeMessage(error, "Не удалось прочитать описание.");
+                    post(() -> {
+                        if (!task.cancelled) result.accept(null, message);
+                    });
+                }
+            } finally {
+                main.removeCallbacks(task.timeout);
+                task.exit();
+                post(() -> {
+                    if (annotationTask == task) annotationTask = null;
+                });
+            }
+        });
+        return () -> {
+            task.cancel();
+            if (annotationTask == task) annotationTask = null;
+        };
+    }
+
+    private String findAnnotation(Task task, String sourceId, String key, Inpx.Book book) throws IOException {
+        String local = bookDetails.annotation(key, book);
+        if (local != null && !local.isEmpty()) return local;
+        BookDetailsStore.OnlineAnnotation cached = bookDetails.onlineAnnotation(key, book);
+        if (cached != null) return annotationWithSource(cached.text, cached.provider);
+
+        TorrentLibrary opened = null;
+        boolean convertible = BookMedia.convertible(book);
+        if (local == null && convertible) {
+            task.update("Читаю описание…");
+            try {
+                opened = openDownloadSource(sourceId);
+                Fb2Metadata metadata = readBookMetadata(opened, book, false,
+                        new TorrentRanges.ReadBudget(0, 850, 850));
+                TorrentRanges.checkInterrupted();
+                bookDetails.saveMetadata(key, book, metadata);
+                local = metadata.annotation;
+                if (local != null && !local.isEmpty()) return local;
+            } catch (IOException unavailable) {
+                TorrentRanges.checkInterrupted();
+            }
+        }
+
+        IOException serviceError = null;
+        String isbn = bookDetails.isbn(key, book);
+        if (BookRatings.blockedReason(book, isbn) == null) {
+            task.update("Ищу описание…");
+            BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
+            String address = hints.fantlabUrl;
+            if (address.isEmpty()) {
+                CatalogDb.Rating rating = database(key).rating(key, book);
+                if (rating != null && rating.score != null) address = rating.url;
+            }
+            try {
+                BookAnnotationProvider.Result found =
+                        BookAnnotationProvider.lookup(book, hints.titles, hints.authors, address);
+                TorrentRanges.checkInterrupted();
+                if (found != null) {
+                    bookDetails.saveOnlineAnnotation(key, book, found.text, found.source);
+                    return annotationWithSource(found.text, found.source);
+                }
+            } catch (IOException unavailable) {
+                TorrentRanges.checkInterrupted();
+                serviceError = unavailable;
+            }
+        }
+        if (convertible && local == null) {
+            task.update("Жду источник описания…");
+            if (opened == null) opened = openDownloadSource(sourceId);
+            Fb2Metadata metadata = readBookMetadata(opened, book, true,
+                    new TorrentRanges.ReadBudget(96L * 1024 * 1024, 12_000, 6_000));
+            TorrentRanges.checkInterrupted();
+            bookDetails.saveMetadata(key, book, metadata);
+            return metadata.annotation;
+        }
+        if (serviceError != null) throw new IOException("Сервис описаний пока недоступен.", serviceError);
+        return "";
+    }
+
+    private static String annotationWithSource(String text, String source) {
+        return source == null || source.isEmpty() ? text : text + "\n\nИсточник: " + source;
+    }
+
+    private Fb2Metadata readBookMetadata(TorrentLibrary opened, Inpx.Book book, boolean allowNetwork,
+                                         TorrentRanges.ReadBudget budget) throws IOException {
+        File staging = newOperationDirectory();
+        try {
+            File scratch = new File(staging, "engine");
+            makeDirectory(scratch);
+            File pieces = new File(getCacheDir(), "pieces");
+            TorrentLibrary.Ranges opener = part -> new TorrentRanges(part.file, part.meta, pieces,
+                    scratch, null, allowNetwork, null, budget);
+            List<TorrentLibrary.Member> direct = opened.direct(book.file, opener);
+            if (!direct.isEmpty()) {
+                TorrentLibrary.Member first = direct.get(0);
+                try (TorrentRanges data = opener.open(first.part); InputStream input = first.stream(data)) {
+                    return Fb2Metadata.read(input);
+                }
+            }
+            // A preview only uses known torrent paths and never resolves a magnet for a book.
+            List<TorrentLibrary.Member> candidates = opened.archives(book.archive, opener);
+            IOException missing = null;
+            for (TorrentLibrary.Member archive : candidates) {
+                budget.check();
+                try (TorrentRanges data = opener.open(archive.part)) {
+                    if (!BookMedia.extension(archive.path).equals("rar")) {
+                        try (InputStream input = SparseZip.openEntry(archive.range(data), archive.size, book.file)) {
+                            return Fb2Metadata.read(input);
+                        }
+                    }
+                    File original = new File(staging, "annotation.fb2");
+                    try (OutputStream output = new FileOutputStream(original)) {
+                        extract(archive, data, book.file, new BoundedOutput(output));
+                    }
+                    try (InputStream input = new FileInputStream(original)) {
+                        return Fb2Metadata.read(input);
+                    }
+                } catch (SparseRar.EntryNotFoundException | SparseZip.EntryNotFoundException unavailable) {
+                    missing = unavailable;
+                } catch (IOException unavailable) {
+                    if (allowNetwork) throw unavailable;
+                    budget.check();
+                    missing = unavailable;
+                }
+            }
+            throw new IOException("Описание пока недоступно из подключённых раздач.", missing);
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    private List<TorrentLibrary.Member> findArchives(Task task, TorrentLibrary opened, Inpx.Book book, File staging)
+            throws IOException {
+        TorrentLibrary.Ranges opener = part -> ranges(task, part.file, part.meta, staging, "Оглавление", true);
+        List<TorrentLibrary.Member> entries = opened.archives(book.archive, opener);
+        if (entries.isEmpty()) {
+            SourceRegistry.Source current = sourceRegistry.find(opened.source.id);
+            if (current != null && !current.parts.equals(opened.source.parts)) {
+                entries = new TorrentLibrary(current, torrentFolder()).archives(book.archive, opener);
+            }
+            if (entries.isEmpty() && current != null && !current.magnets.isEmpty()) {
+                task.update("Ищу дополнение к библиотеке…");
+                SourceRegistry.Source resolved = automaticIndex.resolveForArchive(current, book.archive);
+                if (!resolved.parts.equals(current.parts)) {
+                    entries = new TorrentLibrary(resolved, torrentFolder()).archives(book.archive, opener);
+                    post(this::refreshCatalogues);
+                }
+            }
+        }
+        if (entries.isEmpty()) {
+            throw new IOException("В подключённых раздачах этой библиотеки нет архива выбранной книги.");
+        }
+        return entries;
+    }
+
+    private void extractFromCandidates(Task task, List<TorrentLibrary.Member> candidates, String filename,
+                                       File staging, OutputStream output) throws IOException {
+        IOException notFound = null;
+        for (TorrentLibrary.Member archive : candidates) {
+            try (TorrentRanges data = ranges(task, archive.part.file, archive.part.meta, staging, "Книга", true)) {
+                extract(archive, data, filename, output);
+                return;
+            } catch (SparseRar.EntryNotFoundException missing) {
+                notFound = missing;
+            }
+        }
+        throw new IOException("Книга не найдена ни в одном из архивов источника.", notFound);
+    }
+
+    private static void extract(TorrentLibrary.Member archive, TorrentRanges data, String filename,
+                                OutputStream output) throws IOException {
+        if (BookMedia.extension(archive.path).equals("rar")) {
+            SparseRar.extract(archive.range(data), archive.size, filename, output);
+        } else {
+            SparseZip.extract(archive.range(data), archive.size, filename, output);
+        }
+    }
+
+    private void cancelAnnotationTask() {
+        if (annotationTask == null) return;
+        annotationTask.cancel();
+        annotationTask = null;
+    }
+
+    private void download(String sourceId, Inpx.Book book, Format format) {
+        run(BookMedia.audio(book) ? "Готовлю аудиокнигу…" : "Готовлю книгу…",
+                task -> {
+                    TorrentLibrary source = openDownloadSource(sourceId);
+                    String key = source.primary.meta.key;
+                    String language = BookLanguages.key(book.language);
+                    WorkIdentity work = WorkIdentity.of(key, book);
+                    SeriesOrder.CollectionEdition edition =
+                            SeriesOrder.confirmedCollection(book, bookDetails.isbn(key, book));
+                    String title = edition == null
+                            ? editionTitle(book, key, language, work.collection ? book.title : work.title)
+                            : collectionFileTitle(edition);
+                    downloadBook(task, source, book, format, title, language);
+                });
+    }
+
+    private void download(DownloadOptions.Choice choice, String language, SeriesOrder.CollectionEdition edition) {
+        run(edition == null ? "Готовлю загрузку…" : "Готовлю сборник…", task -> {
+            Map<String, TorrentLibrary> libraries = openWorkSources(choice.candidates);
+            List<CatalogSearch.Hit> candidates = choice.candidates;
+            if (candidates.size() > 1) {
+                boolean audio = BookMedia.audio(candidates.get(0).book);
+                for (DownloadOptions.Choice option : DownloadOptions.choices(candidates, audio, bookRoute(libraries))) {
+                    if (option.extension.equals(choice.extension)) {
+                        candidates = option.candidates;
+                        break;
+                    }
+                }
+            }
+            IOException failure = null;
+            for (int i = 0; i < candidates.size(); i++) {
+                TorrentRanges.checkInterrupted();
+                CatalogSearch.Hit hit = candidates.get(i);
+                if (i > 0) task.update("Пробую другой источник…");
+                task.startDownloadAttempt(i + 1 < candidates.size());
+                try {
+                    TorrentLibrary opened = libraries.get(hit.sourceId);
+                    if (opened == null) opened = openDownloadSource(hit);
+                    String title = edition == null
+                            ? editionTitle(hit.book, hit.sourceKey, language,
+                                    hit.workIsCollection ? hit.book.title : hit.workTitle)
+                            : collectionFileTitle(edition);
+                    downloadBook(task, opened, hit.book, choice.operationFor(hit), title, language);
+                    return;
+                } catch (IOException unavailable) {
+                    if (task.cancelled || Thread.currentThread().isInterrupted()) throw unavailable;
+                    failure = unavailable;
+                }
+            }
+            if (choice.candidates.size() == 1 && failure != null) throw failure;
+            throw new IOException("Не удалось скачать этот формат на выбранном языке.", failure);
+        });
+    }
+
+    private static String collectionFileTitle(SeriesOrder.CollectionEdition edition) {
+        String span = edition.first == edition.last ? "книга " + edition.first
+                : "книги " + edition.first + "–" + edition.last;
+        return edition.title + " (сборник, " + span + ")";
+    }
+
+    private String editionTitle(Inpx.Book book, String sourceKey, String language, String fallback) {
+        if ("ru".equals(language)) {
+            String localized = SeriesOrder.localizedBookTitle(book, bookDetails.isbn(sourceKey, book));
+            if (!localized.isEmpty()) return localized;
+        }
+        return fallback;
+    }
+
+    private void downloadBook(Task task, TorrentLibrary opened, Inpx.Book book, Format format,
+                              String title, String language) throws IOException {
+        if (!BookLanguages.key(book.language).equals(language)) {
+            throw new IOException("Издание относится к другому языку.");
+        }
+        task.cover = new CoverIdentity(title, book.author, language);
+        boolean fictionBook = BookMedia.convertible(book);
+        boolean convert = format == Format.EPUB || format == Format.TXT;
+        File staging = newOperationDirectory();
+        try {
+            List<TorrentLibrary.Member> files = opened.direct(book.file,
+                    part -> ranges(task, part.file, part.meta, staging, "Оглавление", true));
+            if (!files.isEmpty()) {
+                if (!fictionBook) {
+                    saveDirect(task, title, files, staging);
+                    return;
+                }
+                File original = new File(staging, "book.fb2");
+                TorrentLibrary.Member direct = files.get(0);
+                try (TorrentRanges data = ranges(task, direct.part.file, direct.part.meta, staging, "Книга", true);
+                     OutputStream output = new FileOutputStream(original)) {
+                    direct.copy(data, convert ? new BoundedOutput(output) : output);
+                }
+                saveDownloadedFb2(task, original, title, language, format);
+                return;
+            }
+            List<TorrentLibrary.Member> archives = findArchives(task, opened, book, staging);
+            if (!fictionBook) {
+                String extension = BookMedia.extension(book.file);
+                String name = exportName(title, extension);
+                String mime = BookMedia.mime(extension);
+                saveOriginal(task, name, mime, mime.startsWith("audio/") ? "Аудиокниги" : "",
+                        output -> extractFromCandidates(task, archives, book.file, staging, output));
+            } else {
+                File fb2 = new File(staging, "book.fb2");
+                try (OutputStream out = new FileOutputStream(fb2)) {
+                    extractFromCandidates(task, archives, book.file, staging, convert ? new BoundedOutput(out) : out);
+                }
+                saveDownloadedFb2(task, fb2, title, language, format);
+            }
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    private void saveDownloadedFb2(Task task, File file, String title, String language, Format format)
+            throws IOException {
+        Fb2Metadata metadata = null;
+        try (InputStream input = new FileInputStream(file)) {
+            metadata = Fb2Metadata.read(input);
+        } catch (IOException unreadable) {
+            TorrentRanges.checkInterrupted();
+        }
+        if (metadata != null) {
+            String actual = BookLanguages.key(metadata.language);
+            if (!language.isEmpty() && !actual.isEmpty() && !language.equals(actual)) {
+                throw new IOException("В файле указан другой язык: " + FilterLabels.language(actual) + ".");
+            }
+            if ("ru".equals(language) && !hasCyrillic(title) && hasCyrillic(metadata.title)) {
+                title = metadata.title;
+                task.cover = new CoverIdentity(title, task.cover.author, language);
+            }
+        }
+        if (format == Format.ORIGINAL || format == Format.FB2) {
+            saveOriginal(task, exportName(title, "fb2"), BookMedia.mime("fb2"), "", output -> copy(file, output));
+        } else {
+            saveBook(task, file, title, format, title);
+        }
+    }
+
+    private static boolean hasCyrillic(String value) {
+        return value.codePoints().anyMatch(codePoint -> Character.UnicodeScript.of(codePoint)
+                == Character.UnicodeScript.CYRILLIC);
+    }
+
+    private void saveDirect(Task task, String title, List<TorrentLibrary.Member> files, File staging)
+            throws IOException {
+        if (files.size() == 1) {
+            TorrentLibrary.Member single = files.get(0);
+            String mime = BookMedia.mime(BookMedia.extension(single.path));
+            try (TorrentRanges data = ranges(task, single.part.file, single.part.meta, staging, "Книга", true)) {
+                saveOriginal(task, exportName(title, BookMedia.extension(single.name())), mime,
+                        mime.startsWith("audio/") ? "Аудиокниги" : "", output -> single.copy(data, output));
+            }
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 29) {
+            throw new IOException("Сохранение книги из нескольких файлов требует Android 10 или новее.");
+        }
+        TorrentLibrary.Member first = files.get(0);
+        String folder = "Аудиокниги/" + filename(title);
+        List<Uri> saved = new ArrayList<>();
+        try (TorrentRanges data = ranges(task, first.part.file, first.part.meta, staging, "Аудиокнига", true)) {
+            int index = 0;
+            for (TorrentLibrary.Member member : files) {
+                TorrentRanges.checkInterrupted();
+                String name = safeNativeName(member.name());
+                String mime = BookMedia.mime(BookMedia.extension(member.path));
+                task.update("Часть " + (++index) + " из " + files.size() + " · " + name);
+                saved.add(saveToDownloads(name, mime, folder, output -> member.copy(data, output)));
+            }
+            TorrentRanges.checkInterrupted();
+        } catch (IOException | RuntimeException failure) {
+            for (Uri uri : saved) {
+                try {
+                    getContentResolver().delete(uri, null, null);
+                } catch (RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
+        List<String> names = new ArrayList<>();
+        List<String> mimes = new ArrayList<>();
+        for (TorrentLibrary.Member member : files) {
+            names.add(safeNativeName(member.name()));
+            mimes.add(BookMedia.mime(BookMedia.extension(member.path)));
+        }
+        ShelfFiles.recordGroup(this, saved, names, mimes, title, task.cover.title, task.cover.author, task.cover.language);
+        Uri uri = saved.get(0);
+        String mime = BookMedia.mime(BookMedia.extension(first.path));
+        task.success("Сохранено частей: " + files.size() + " · " + title, () -> showBook(uri, mime));
+    }
+
+    private static String exportName(String title, String extension) {
+        return filename(title) + (extension.isEmpty() ? "" : "." + extension);
+    }
+
+    private static String safeNativeName(String original) {
+        String extension = BookMedia.extension(original);
+        String stem = extension.isEmpty() ? original : original.substring(0, original.length() - extension.length() - 1);
+        return exportName(stem, extension);
+    }
+
+    @FunctionalInterface
+    private interface FileWriter {
+        void write(OutputStream output) throws IOException;
+    }
+
+    private void saveOriginal(Task task, String name, String mime, String folder, FileWriter writer)
+            throws IOException {
+        if (Build.VERSION.SDK_INT >= 29) {
+            Uri uri = saveToDownloads(name, mime, folder, writer);
+            recordFile(uri, name, mime, task.cover);
+            task.success("Сохранено · " + name, () -> showBook(uri, mime));
+            return;
+        }
+        File ready = File.createTempFile("original-", ".part", getCacheDir());
+        boolean success = false;
+        try (OutputStream output = new FileOutputStream(ready)) {
+            writer.write(output);
+            success = true;
+        } finally {
+            if (!success) ready.delete();
+        }
+        task.success("Файл готов к сохранению.", () -> pickDestination(ready, name, Format.ORIGINAL, mime, task.cover));
+    }
+
+    private void chooseLocalFormat(Uri input) {
+        new AlertDialog.Builder(this)
+                .setTitle("Конвертировать локальный FB2")
+                .setItems(new String[]{"EPUB · электронная книга", "TXT · обычный текст"}, (dialog, choice) -> {
+                    Format format = choice == 0 ? Format.EPUB : Format.TXT;
+                    run("Читаю FB2…", task -> {
+                        File file = File.createTempFile("local-", ".fb2", getCacheDir());
+                        try {
+                            copyDocument(input, file, MAX_FB2_BYTES);
+                            saveBook(task, file, documentName(input), format);
+                        } finally {
+                            file.delete();
+                        }
+                    });
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private TorrentRanges ranges(Task task, File file, TorrentMeta meta, File staging, String label,
+                                 boolean allowNetwork) throws IOException {
+        File engine = new File(staging, "engine");
+        makeDirectory(engine);
+        return new TorrentRanges(file, meta, new File(getCacheDir(), "pieces"), engine,
+                (piece, received, size, peers) -> {
+                    TorrentRanges.checkInterrupted();
+                    task.checkDownloadProgress(meta.key, piece, received);
+                    if (task.previewProgress == null) task.transfer(label + " · загрузка…");
+                }, allowNetwork);
+    }
+
+    private void saveBook(Task task, File original, String title, Format format) throws IOException {
+        saveBook(task, original, title, format, null);
+    }
+
+    private void saveBook(Task task, File original, String title, Format format, String embeddedTitle) throws IOException {
+        TorrentRanges.checkInterrupted();
+        task.update(format == Format.FB2 ? "Сохраняю FB2…" : "Конвертирую в " + format.name() + "…");
+        File converted = File.createTempFile("export-", "." + format.extension, getCacheDir());
+        boolean retain = false;
+        try {
+            try (OutputStream output = new FileOutputStream(converted)) {
+                if (format == Format.EPUB) Fb2Converter.toEpub(original, output, embeddedTitle);
+                else if (format == Format.TXT) Fb2Converter.toText(original, output, embeddedTitle);
+                else copy(original, output);
+            }
+            TorrentRanges.checkInterrupted();
+            String name = filename(title) + "." + format.extension;
+            if (Build.VERSION.SDK_INT >= 29) {
+                Uri uri = saveToDownloads(name, format.mime, "", output -> copy(converted, output));
+                recordFile(uri, title, format.mime, task.cover);
+                task.success("Сохранено в «Загрузки / Книготор» · " + name, () -> showBook(uri, format.mime));
+            } else {
+                retain = true;
+                task.success("Книга готова к сохранению.", () -> pickDestination(converted, name, format, format.mime, task.cover));
+            }
+        } finally {
+            if (!retain) converted.delete();
+        }
+    }
+
+    private Uri saveToDownloads(String name, String mime, String folder, FileWriter writer) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Книготор"
+                + (folder.isEmpty() ? "" : "/" + folder));
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        Uri uri = getContentResolver().insert(collection, values);
+        if (uri == null) throw new IOException("Не удалось создать файл в «Загрузках».");
+        boolean saved = false;
+        try {
+            try (OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
+                if (output == null) throw new IOException("Не удалось открыть файл для записи.");
+                writer.write(output);
+            }
+            TorrentRanges.checkInterrupted();
+            ContentValues finish = new ContentValues();
+            finish.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (getContentResolver().update(uri, finish, null, null) != 1) {
+                throw new IOException("Android не подтвердил сохранение книги.");
+            }
+            saved = true;
+            return uri;
+        } finally {
+            if (!saved) getContentResolver().delete(uri, null, null);
+        }
+    }
+
+    private static final class CoverIdentity {
+        final String title;
+        final String author;
+        final String language;
+
+        CoverIdentity(String title, String author, String language) {
+            this.title = title;
+            this.author = author;
+            this.language = language;
+        }
+    }
+
+    private void recordFile(Uri uri, String name, String mime, CoverIdentity cover) {
+        if (cover == null) ShelfFiles.record(this, uri, name, mime);
+        else ShelfFiles.record(this, uri, name, mime, cover.title, cover.author, cover.language);
+    }
+
+    private void pickDestination(File file, String name, Format format, String mime, CoverIdentity cover) {
+        discardPending();
+        pendingFile = file;
+        pendingName = name;
+        pendingFormat = format;
+        pendingMime = mime;
+        pendingCover = cover;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            startActivityForResult(intent, SAVE_DOCUMENT);
+        } catch (ActivityNotFoundException error) {
+            discardPending();
+            showStatus("Android не нашёл приложение для сохранения файлов.", true, null);
+        }
+    }
+
+    private void savePending(Uri target, int flags) {
+        File file = pendingFile;
+        String name = pendingName;
+        Format format = pendingFormat;
+        if (file == null || format == null) return;
+        String mime = pendingMime == null ? format.mime : pendingMime;
+        boolean persistent;
+        try {
+            getContentResolver().takePersistableUriPermission(target, flags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            persistent = (flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0;
+        } catch (SecurityException ignored) {
+            persistent = false;
+        }
+        boolean shelf = persistent;
+        CoverIdentity cover = pendingCover;
+        pendingFile = null;
+        pendingName = null;
+        pendingFormat = null;
+        pendingMime = null;
+        pendingCover = null;
+        run("Сохраняю книгу…", task -> {
+            boolean saved = false;
+            try {
+                try (OutputStream output = getContentResolver().openOutputStream(target, "w")) {
+                    if (output == null) throw new IOException("Не удалось открыть файл для записи.");
+                    try (InputStream input = new FileInputStream(file)) {
+                        copy(input, output, Long.MAX_VALUE);
+                    }
+                }
+                saved = true;
+            } finally {
+                file.delete();
+                if (!saved) {
+                    try {
+                        android.provider.DocumentsContract.deleteDocument(getContentResolver(), target);
+                    } catch (Exception error) {
+                        Log.w("KnigoTorrent", "Could not remove incomplete destination.");
+                    }
+                }
+            }
+            if (shelf) recordFile(target, name, mime, cover);
+            task.success("Сохранено · " + name, () -> showBook(target, mime));
+        });
+    }
+
+    private void discardPending() {
+        if (pendingFile != null) pendingFile.delete();
+        pendingFile = null;
+        pendingName = null;
+        pendingFormat = null;
+        pendingMime = null;
+        pendingCover = null;
+    }
+
+    private void showBook(Uri uri, String mime) {
+        lastBook = uri;
+        lastMime = mime;
+        fillStatusAction("Открыть", this::openLastBook);
+    }
+
+    private void openLastBook() {
+        if (lastBook != null) openFile(lastBook, lastMime);
+    }
+
+    private void openFile(Uri uri, String mime) {
+        Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            showStatus("Android не смог открыть файл. Проверь наличие читалки или плеера.", true, null);
+        }
+    }
+
+    private String documentName(Uri uri) {
+        try (android.database.Cursor row = getContentResolver().query(uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (row != null && row.moveToFirst() && !row.isNull(0)) return row.getString(0);
+        }
+        return "Книга";
+    }
+
+    private void copyDocument(Uri from, File to, long maximum) throws IOException {
+        try (InputStream input = getContentResolver().openInputStream(from);
+             OutputStream output = new FileOutputStream(to)) {
+            if (input == null) throw new IOException("Не удалось открыть выбранный файл.");
+            copy(input, output, maximum);
+        }
+    }
+
+    private static void copy(File from, OutputStream to) throws IOException {
+        try (InputStream input = new FileInputStream(from)) {
+            copy(input, to, MAX_FB2_BYTES);
+        }
+    }
+
+    private static void copy(InputStream input, OutputStream output, long maximum) throws IOException {
+        byte[] buffer = new byte[128 * 1024];
+        long total = 0;
+        int transferred;
+        while ((transferred = input.read(buffer)) != -1) {
+            TorrentRanges.checkInterrupted();
+            total += transferred;
+            if (total > maximum) throw new IOException("Файл превышает допустимый размер.");
+            output.write(buffer, 0, transferred);
+        }
+    }
+
+    private interface Work {
+        void run(Task task) throws Exception;
+    }
+
+    private void run(String initial, Work work) {
+        if (running != null || isDestroyed()) return;
+        cancelAnnotationTask();
+        Task task = new Task(null);
+        running = task;
+        importButton.setEnabled(false);
+        menu.setEnabled(false);
+        randomButton.setEnabled(false);
+        ratingsButton.setEnabled(false);
+        showStatus(initial, false, "Отмена");
+        operations.execute(() -> {
+            task.enter();
+            try {
+                if (task.cancelled) throw new InterruptedIOException();
+                work.run(task);
+                post(() -> finish(task, task.message, false, task.after));
+            } catch (Exception | LinkageError error) {
+                if (task.cancelled || error instanceof InterruptedIOException) {
+                    post(() -> finish(task, "Операция отменена.", false, null));
+                } else {
+                    String safe = safeMessage(error, "Не удалось завершить операцию.");
+                    Log.e("KnigoTorrent", error.getClass().getSimpleName() + ": " + safe);
+                    post(() -> finish(task, safe, true, null));
+                }
+            } finally {
+                task.exit();
+            }
+        });
+    }
+
+    private void finish(Task task, String text, boolean error, Runnable action) {
+        if (running != task) return;
+        running = null;
+        importButton.setEnabled(true);
+        menu.setEnabled(true);
+        randomButton.setEnabled(true);
+        ratingsButton.setEnabled(true);
+        if (text == null) statusPanel.setVisibility(View.GONE);
+        else showStatus(text, error, null);
+        if (tab != TAB_CATALOG) updateTab();
+        if (action != null) action.run();
+        if (pendingAppearanceChange && pendingFile == null) recreate();
+    }
+
+    private void showStatus(String text, boolean error, String cancel) {
+        statusLabel.setText(text);
+        statusLabel.setTextColor(error ? appearance.error : appearance.ink);
+        statusPanel.setVisibility(View.VISIBLE);
+        progress.setVisibility(cancel == null ? View.GONE : View.VISIBLE);
+        statusActions.removeAllViews();
+        if (cancel != null) {
+            fillStatusAction(cancel, () -> {
+                if (running != null) {
+                    running.cancel();
+                    statusLabel.setText("Отменяю…");
+                    statusActions.removeAllViews();
+                }
+            });
+        } else {
+            fillStatusAction("Закрыть", () -> statusPanel.setVisibility(View.GONE));
+        }
+    }
+
+    private void fillStatusAction(String text, Runnable action) {
+        Button button = button(text, false);
+        button.setOnClickListener(view -> action.run());
+        statusActions.addView(button, new LinearLayout.LayoutParams(-2, dp(43)));
+    }
+
+    private void post(Runnable action) {
+        main.post(() -> {
+            if (!isDestroyed()) action.run();
+        });
+    }
+
+    private static String safeMessage(Throwable error, String fallback) {
+        String message = error.getLocalizedMessage();
+        if (message == null || message.trim().isEmpty()) return fallback;
+        return message.replaceAll("(?i)(?:https?|udp)://\\S+", "[адрес трекера]");
+    }
+
+    private final class Task {
+        private final Consumer<String> previewProgress;
+        private CoverIdentity cover;
+        private Thread thread;
+        private Runnable timeout;
+        volatile boolean cancelled;
+        private long nextTransferUpdate;
+        private boolean tryOtherSource;
+        private String transferSource;
+        private long transferPiece = -1;
+        private int transferReceived;
+        private long transferLastData;
+        String message = "Готово.";
+        Runnable after;
+
+        Task(Consumer<String> previewProgress) {
+            this.previewProgress = previewProgress;
+        }
+
+        synchronized void enter() {
+            thread = Thread.currentThread();
+        }
+
+        synchronized void exit() {
+            thread = null;
+            Thread.interrupted();
+        }
+
+        synchronized void cancel() {
+            cancelled = true;
+            if (timeout != null) main.removeCallbacks(timeout);
+            if (thread != null) thread.interrupt();
+        }
+
+        void transfer(String text) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= nextTransferUpdate) {
+                nextTransferUpdate = now + 350;
+                update(text);
+            }
+        }
+
+        void startDownloadAttempt(boolean hasAlternatives) {
+            tryOtherSource = hasAlternatives;
+            transferSource = null;
+            transferPiece = -1;
+            transferReceived = 0;
+            transferLastData = android.os.SystemClock.elapsedRealtime();
+        }
+
+        void checkDownloadProgress(String sourceKey, long piece, int received) throws IOException {
+            if (!tryOtherSource) return;
+            long elapsed = android.os.SystemClock.elapsedRealtime();
+            if (piece != transferPiece || !sourceKey.equals(transferSource)) {
+                if (transferPiece != -1) transferLastData = elapsed;
+                transferSource = sourceKey;
+                transferPiece = piece;
+                transferReceived = 0;
+            }
+            if (received > transferReceived) {
+                transferReceived = received;
+                transferLastData = elapsed;
+            }
+            if (elapsed - transferLastData >= 25_000) throw new IOException("Источник пока не передаёт данные.");
+        }
+
+        void update(String text) {
+            post(() -> {
+                if (cancelled) return;
+                if (previewProgress != null) previewProgress.accept(text);
+                else if (running == this) statusLabel.setText(text);
+            });
+        }
+
+        void success(String text, Runnable action) {
+            message = text;
+            after = action;
+        }
+    }
+
+    private File newOperationDirectory() throws IOException {
+        return Files.createTempDirectory(getCacheDir().toPath(), "operation-").toFile();
+    }
+
+    private static void makeDirectory(File directory) throws IOException {
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            throw new IOException("Не удалось подготовить папку приложения.");
+        }
+    }
+
+    private static void deleteTree(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteTree(child);
+        }
+        file.delete();
+    }
+
+    private static String filename(String title) {
+        String cleaned = title.replaceAll("[\\x00-\\x1f\\\\/:*?\"<>|]", " ").trim()
+                .replaceFirst("(?i)\\.fb2$", "").replaceAll("^\\.+|[. ]+$", "");
+        if (cleaned.isEmpty()) return "Книга";
+        return cleaned.codePointCount(0, cleaned.length()) > 75
+                ? cleaned.substring(0, cleaned.offsetByCodePoints(0, 75)) : cleaned;
+    }
+
+    private static String number(long value) {
+        return NumberFormat.getIntegerInstance(new Locale("ru")).format(value);
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout horizontal() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        return layout;
+    }
+
+    private TextView label(String text, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setTextColor(color);
+        view.setTextSize(size);
+        view.setText(text);
+        if (bold) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return view;
+    }
+
+    private ImageView icon(int resource, int tint) {
+        ImageView image = new ImageView(this);
+        image.setImageResource(resource);
+        image.setColorFilter(tint);
+        image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return image;
+    }
+
+    private ImageButton iconButton(int resource, String description, boolean filled) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(resource);
+        button.setColorFilter(appearance.accent);
+        button.setContentDescription(description);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setPadding(0, 0, 0, 0);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple),
+                round(filled ? appearance.raised : Color.TRANSPARENT, 15, 0), round(Color.WHITE, 15, 0)));
+        return button;
+    }
+
+    private EditText searchInput() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Название, автор или серия");
+        input.setTextColor(appearance.ink);
+        input.setHintTextColor(appearance.muted);
+        input.setTextSize(15);
+        input.setPadding(dp(5), dp(8), dp(6), dp(8));
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        input.setBackground(null);
+        return input;
+    }
+
+    private LinearLayout searchBar(EditText input, ImageButton trailing) {
+        LinearLayout bar = horizontal();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setMinimumHeight(dp(52));
+        bar.setPadding(dp(13), 0, dp(4), 0);
+        bar.setBackground(round(appearance.card, 17, appearance.surfaceOutline));
+        ImageView symbol = icon(R.drawable.ic_ui_search, appearance.accent);
+        LinearLayout.LayoutParams symbolSize = new LinearLayout.LayoutParams(dp(20), dp(22));
+        symbolSize.rightMargin = dp(7);
+        bar.addView(symbol, symbolSize);
+        bar.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(trailing, new LinearLayout.LayoutParams(dp(46), dp(48)));
+        bar.setOnClickListener(view -> {
+            input.requestFocus();
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+        return bar;
+    }
+
+    private Button chip(String value, boolean selected) {
+        Button option = button(value, false);
+        option.setMinWidth(0);
+        option.setMinimumWidth(0);
+        option.setTextSize(13);
+        option.setTextColor(selected ? appearance.accent : appearance.muted);
+        option.setSelected(selected);
+        option.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple),
+                round(selected ? appearance.soft : Color.TRANSPARENT, 13, appearance.surfaceOutline),
+                round(Color.WHITE, 13, 0)));
+        return option;
+    }
+
+    private void appendChip(LinearLayout row, Button option) {
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
+        option.setMinimumHeight(dp(46));
+        option.setMinHeight(dp(46));
+        if (row.getChildCount() > 0) size.leftMargin = dp(8);
+        row.addView(option, size);
+    }
+
+    private HorizontalScrollView horizontalStrip(LinearLayout contents) {
+        HorizontalScrollView strip = new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        strip.addView(contents, new HorizontalScrollView.LayoutParams(-2, -2));
+        return strip;
+    }
+
+    private ImageView coverPlaceholder(int padding) {
+        ImageView image = icon(R.drawable.ic_nav_shelf, appearance.muted);
+        image.setBackground(round(appearance.raised, 10, appearance.surfaceOutline));
+        image.setClipToOutline(true);
+        image.setPadding(dp(padding), dp(padding), dp(padding), dp(padding));
+        return image;
+    }
+
+    private Button button(String text, boolean filled) {
+        Button view = new Button(this);
+        view.setText(text);
+        view.setAllCaps(false);
+        view.setTextSize(14);
+        view.setTextColor(filled ? appearance.buttonInk : appearance.accent);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        view.setPadding(dp(12), 0, dp(12), 0);
+        view.setStateListAnimator(null);
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(filled ? appearance.buttonRipple : appearance.ripple),
+                round(filled ? appearance.accent : Color.TRANSPARENT, 24, 0), round(Color.WHITE, 24, 0)));
+        return view;
+    }
+
+    private GradientDrawable round(int fill, int radius, int border) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(radius));
+        if (border != 0) drawable.setStroke(dp(1), border);
+        return drawable;
+    }
+
+    private void addTop(LinearLayout layout, View child, int margin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(margin);
+        layout.addView(child, params);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static final class BookRow {
+        final ImageView cover;
+        final TextView title;
+        final TextView detail;
+        final TextView score;
+        Inpx.Book shown;
+        BookCovers.Request request;
+
+        BookRow(ImageView cover, TextView title, TextView detail, TextView score) {
+            this.cover = cover;
+            this.title = title;
+            this.detail = detail;
+            this.score = score;
+        }
+    }
+
+    private final class BookAdapter extends BaseAdapter {
+        @Override public int getCount() { return books.size(); }
+        @Override public Inpx.Book getItem(int position) { return books.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout wrapper;
+            BookRow rowViews;
+            if (convertView instanceof LinearLayout) {
+                wrapper = (LinearLayout) convertView;
+                rowViews = (BookRow) wrapper.getTag();
+            } else {
+                wrapper = horizontal();
+                wrapper.setPadding(dp(2), dp(11), dp(2), dp(11));
+                wrapper.setGravity(Gravity.CENTER_VERTICAL);
+                ImageView cover = coverPlaceholder(9);
+                LinearLayout.LayoutParams coverSpace = new LinearLayout.LayoutParams(dp(43), dp(62));
+                coverSpace.rightMargin = dp(13);
+                wrapper.addView(cover, coverSpace);
+                LinearLayout body = vertical();
+                wrapper.addView(body, new LinearLayout.LayoutParams(0, -2, 1));
+                TextView title = label("", 15, appearance.ink, true);
+                title.setMaxLines(3);
+                body.addView(title);
+                TextView detail = label("", 12, appearance.muted, false);
+                detail.setMaxLines(2);
+                addTop(body, detail, 3);
+                TextView score = label("", 11, appearance.rating, true);
+                score.setMinHeight(dp(44));
+                score.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams scoreSpace = new LinearLayout.LayoutParams(-2, -2);
+                scoreSpace.leftMargin = dp(6);
+                wrapper.addView(score, scoreSpace);
+                rowViews = new BookRow(cover, title, detail, score);
+                wrapper.setTag(rowViews);
+            }
+            Inpx.Book book = getItem(position);
+            CatalogSearch.Hit hit = bookHits.get(book);
+            CatalogDb.Rating rating = hit == null ? null : hit.rating;
+            String displayTitle = hit == null ? book.title : hit.workTitle;
+            String coverTitle = hit == null || hit.workIsCollection ? book.title : displayTitle;
+            rowViews.title.setText(displayTitle);
+            if (rowViews.request != null) rowViews.request.cancel();
+            rowViews.shown = book;
+            rowViews.cover.setImageResource(R.drawable.ic_nav_shelf);
+            rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            rowViews.cover.setColorFilter(appearance.muted);
+            rowViews.cover.setPadding(dp(9), dp(9), dp(9), dp(9));
+            rowViews.request = BookCovers.get(MainActivity.this).load(coverTitle, book.author,
+                    null, book.language, false, bitmap -> {
+                        if (rowViews.shown != book || bitmap == null) return;
+                        rowViews.cover.setColorFilter(null);
+                        rowViews.cover.setPadding(0, 0, 0, 0);
+                        rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        rowViews.cover.setImageBitmap(bitmap);
+                    });
+            String authorSeries = BookMedia.audio(book) ? "Аудио" : "";
+            if (!book.author.isEmpty()) {
+                if (!authorSeries.isEmpty()) authorSeries += " · ";
+                authorSeries += book.author;
+            }
+            if (!book.series.isEmpty()) {
+                if (!authorSeries.isEmpty()) authorSeries += " · ";
+                authorSeries += book.series;
+                if (!book.seriesNumber.isEmpty()) authorSeries += " № " + book.seriesNumber;
+            }
+            if (!book.language.isEmpty()) {
+                if (!authorSeries.isEmpty()) authorSeries += " · ";
+                authorSeries += FilterLabels.language(book.language);
+            }
+            if (hit != null && hit.workIsCollection) {
+                if (!authorSeries.isEmpty()) authorSeries += " · ";
+                authorSeries += "Сборник";
+            }
+            boolean rated = rating != null && rating.score != null;
+            rowViews.score.setVisibility(rated ? View.VISIBLE : View.GONE);
+            rowViews.score.setText(rated ? shortRating(rating) : "");
+            rowViews.score.setContentDescription(rated ? BookCardDialog.ratingLabel(rating) : null);
+            rowViews.score.setOnClickListener(rated ? view -> BookCardDialog.openRatingSource(MainActivity.this, rating) : null);
+            rowViews.detail.setText(authorSeries);
+            rowViews.detail.setVisibility(authorSeries.isEmpty() ? View.GONE : View.VISIBLE);
+            return wrapper;
+        }
+    }
+
+    enum Format {
+        EPUB("epub", "application/epub+zip"),
+        FB2("fb2", "application/x-fictionbook+xml"),
+        TXT("txt", "text/plain"),
+        ORIGINAL("", "application/octet-stream");
+
+        final String extension;
+        final String mime;
+        Format(String extension, String mime) {
+            this.extension = extension;
+            this.mime = mime;
+        }
+    }
+
+    private static final class BoundedOutput extends OutputStream {
+        private final OutputStream output;
+        private long count;
+
+        BoundedOutput(OutputStream output) {
+            this.output = output;
+        }
+
+        private void advance(int size) throws IOException {
+            TorrentRanges.checkInterrupted();
+            count += size;
+            if (count > MAX_FB2_BYTES) throw new IOException("Книга превышает допустимый размер.");
+        }
+
+        @Override public void write(int value) throws IOException {
+            advance(1);
+            output.write(value);
+        }
+
+        @Override public void write(byte[] data, int offset, int length) throws IOException {
+            advance(length);
+            output.write(data, offset, length);
+        }
+    }
+}
