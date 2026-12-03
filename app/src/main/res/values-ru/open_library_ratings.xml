@@ -18,4 +18,7 @@
     <string name="ol_downloading_pack">Скачиваю оценки · %1$s МиБ</string>
     <string name="ol_download_failed">Не удалось скачать или проверить пакет оценок. Предыдущий пакет сохранён.</string>
     <string name="ol_pack_up_to_date">Оценки уже актуальны · %1$s</string>
+    <string name="ol_reading_status">Проверяю установленный пакет…</string>
+    <string name="ol_status_unavailable">Не удалось прочитать состояние пакета.</string>
+    <string name="ol_update_in_progress">Оценки уже обновляются в фоне…</string>
 </resources>

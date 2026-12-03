@@ -18,4 +18,7 @@
     <string name="ol_downloading_pack">Downloading ratings · %1$s MiB</string>
     <string name="ol_download_failed">Could not download or verify the ratings pack. Your previous pack is unchanged.</string>
     <string name="ol_pack_up_to_date">Ratings are up to date · %1$s</string>
+    <string name="ol_reading_status">Reading the installed ratings snapshot…</string>
+    <string name="ol_status_unavailable">The installed snapshot could not be read.</string>
+    <string name="ol_update_in_progress">Ratings are already updating in the background…</string>
 </resources>

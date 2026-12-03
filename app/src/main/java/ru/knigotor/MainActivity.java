@@ -1358,25 +1358,38 @@ public final class MainActivity extends Activity {
     }
 
     private void showOfflineRatingSetting() {
-        OpenLibraryRatings.Snapshot installed = OpenLibraryRatings.get(this).current();
-        String state = installed == null ? text(R.string.ol_no_pack)
-                : text(R.string.ol_installed, installed.date, number(installed.works));
         LinearLayout options = vertical();
         options.setPadding(dp(22), dp(10), dp(22), dp(6));
         options.addView(label(text(R.string.ol_download_description), 14, appearance.ink, false));
-        addTop(options, label(state, 13, appearance.muted, false), 10);
+        TextView packState = label(text(R.string.ol_reading_status), 13, appearance.muted, false);
+        addTop(options, packState, 10);
         Switch auto = new Switch(this);
         auto.setText(R.string.ol_auto_wifi);
         auto.setMinHeight(dp(54));
         auto.setChecked(RatingsPackJobService.enabled(this));
         auto.setOnCheckedChangeListener((button, enabled) -> RatingsPackJobService.setEnabled(this, enabled));
         addTop(options, auto, 10);
-        new AlertDialog.Builder(this).setTitle(R.string.ol_settings)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.ol_settings)
                 .setView(options)
                 .setNegativeButton(text(R.string.main_close), null)
-                .setNeutralButton(R.string.ol_import, (dialog, which) -> pick(PICK_RATING_PACK))
-                .setPositiveButton(R.string.ol_download, (dialog, which) -> downloadRatingPack())
+                .setNeutralButton(R.string.ol_import, (close, which) -> pick(PICK_RATING_PACK))
+                .setPositiveButton(R.string.ol_download, (close, which) -> downloadRatingPack())
                 .show();
+        // Opening this dialog must never wait for a database migration, import or match pass.
+        ratingRequests.execute(() -> {
+            try {
+                OpenLibraryRatings.Snapshot state = OpenLibraryRatings.get(this).current();
+                post(() -> {
+                    if (!dialog.isShowing()) return;
+                    packState.setText(state == null ? text(R.string.ol_no_pack)
+                            : text(R.string.ol_installed, state.date, number(state.works)));
+                });
+            } catch (RuntimeException unavailable) {
+                post(() -> {
+                    if (dialog.isShowing()) packState.setText(text(R.string.ol_status_unavailable));
+                });
+            }
+        });
     }
 
     private void downloadRatingPack() {
@@ -1388,7 +1401,9 @@ public final class MainActivity extends Activity {
                         () -> !task.cancelled, bytes -> task.transfer(text(R.string.ol_downloading_pack,
                                 java.text.NumberFormat.getNumberInstance(UiLanguage.locale())
                                         .format(bytes / (1024.0 * 1024.0)))),
-                        count -> task.transfer(text(R.string.ol_import_progress, number(count))));
+                        count -> task.transfer(text(R.string.ol_import_progress, number(count))),
+                        () -> task.update(text(R.string.ol_update_in_progress)),
+                        count -> task.transfer(text(R.string.ol_matching, number(count))));
                 RatingsPackJobService.markChecked(this);
                 task.success(result.downloaded
                         ? text(R.string.ol_done, result.snapshot.date, number(result.matched))
