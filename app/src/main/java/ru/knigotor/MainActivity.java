@@ -1372,6 +1372,10 @@ public final class MainActivity extends Activity {
         options.addView(label(text(R.string.ol_download_description), 14, appearance.ink, false));
         TextView packState = label(text(R.string.ol_reading_status), 13, appearance.muted, false);
         addTop(options, packState, 10);
+        int manualStatus = RatingsPackJobService.manualStatus(this);
+        if (manualStatus != 0) {
+            addTop(options, label(text(manualStatus), 13, appearance.muted, false), 6);
+        }
         Switch auto = new Switch(this);
         auto.setText(R.string.ol_auto_wifi);
         auto.setMinHeight(dp(54));
@@ -1403,30 +1407,12 @@ public final class MainActivity extends Activity {
 
     private void downloadRatingPack() {
         if (running != null) return;
-        if (auxiliaryPage != 0) closeAuxiliary();
-        run(text(R.string.ol_checking_update), task -> {
-            try {
-                RatingsPackDownload.Result result = RatingsPackDownload.update(this, java.net.URL::openConnection,
-                        () -> !task.cancelled, bytes -> task.transfer(text(R.string.ol_downloading_pack,
-                                java.text.NumberFormat.getNumberInstance(UiLanguage.locale())
-                                        .format(bytes / (1024.0 * 1024.0)))),
-                        count -> task.transfer(text(R.string.ol_import_progress, number(count))),
-                        () -> task.update(text(R.string.ol_update_in_progress)),
-                        count -> task.transfer(text(R.string.ol_matching, number(count))));
-                if (task.cancelled || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
-                RatingsPackJobService.markChecked(this);
-                task.success(result.downloaded
-                        ? text(R.string.ol_done, result.snapshot.date, number(result.matched))
-                        : text(R.string.ol_pack_up_to_date, result.snapshot.date), this::scheduleOfflineRatings);
-            } catch (IOException unavailable) {
-                if (task.cancelled || Thread.currentThread().isInterrupted()) {
-                    throw new java.io.InterruptedIOException();
-                }
-                throw new IOException(text(unavailable instanceof RatingsPackDownload.ProjectionIncompleteException
-                        ? R.string.qa_rating_match_incomplete : R.string.ol_download_failed));
-            }
-        });
-        if (running != null) running.importingRatings = true;
+        if (!RatingsPackJobService.requestNow(this)) {
+            showStatus(text(R.string.ol_schedule_failed), true, null);
+            return;
+        }
+        IndexingService.requestNotifications(this);
+        showStatus(text(R.string.ol_manual_queued), false, null);
     }
 
     private void importRatingPack(Uri uri) {

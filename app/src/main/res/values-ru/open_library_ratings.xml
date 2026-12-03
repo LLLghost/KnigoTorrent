@@ -21,4 +21,10 @@
     <string name="ol_reading_status">Проверяю установленный пакет…</string>
     <string name="ol_status_unavailable">Не удалось прочитать состояние пакета.</string>
     <string name="ol_update_in_progress">Оценки уже обновляются в фоне…</string>
+    <string name="ol_manual_queued">Обновление оценок в очереди. Приложение можно свернуть.</string>
+    <string name="ol_manual_done">Фоновое обновление оценок завершено.</string>
+    <string name="ol_schedule_failed">Не удалось запустить обновление оценок. Повторите попытку.</string>
+    <string name="ol_notification_channel">Ход обновления оценок</string>
+    <string name="ol_notification_description">Показывается только во время обновления оценок книг.</string>
+    <string name="ol_notification_title">Обновление оценок книг</string>
 </resources>

@@ -21,4 +21,10 @@
     <string name="ol_reading_status">Reading the installed ratings snapshot…</string>
     <string name="ol_status_unavailable">The installed snapshot could not be read.</string>
     <string name="ol_update_in_progress">Ratings are already updating in the background…</string>
+    <string name="ol_manual_queued">Ratings update queued. You can leave the app.</string>
+    <string name="ol_manual_done">The background ratings update completed.</string>
+    <string name="ol_schedule_failed">Could not queue the ratings update. Try again.</string>
+    <string name="ol_notification_channel">Ratings progress</string>
+    <string name="ol_notification_description">Shown only while book ratings are being updated.</string>
+    <string name="ol_notification_title">Updating book ratings</string>
 </resources>
