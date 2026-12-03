@@ -27,7 +27,10 @@ final class BrowseFiltersDialog {
         void filters(String language, String genre, Set<String> excludedGenres, int order);
     }
 
-    private static final String[] SORT_LABELS = {"По умолчанию", "По названию", "По автору", "По оценке"};
+    private static final int[] SORT_LABEL_IDS = {
+            R.string.filter_sort_default, R.string.filter_sort_by_title,
+            R.string.filter_sort_by_author, R.string.filter_sort_by_rating
+    };
     private static final int[] SORT_ORDERS = {
             CatalogDb.ORDER_DEFAULT, CatalogDb.ORDER_TITLE, CatalogDb.ORDER_AUTHOR, CatalogDb.ORDER_RATING
     };
@@ -64,37 +67,43 @@ final class BrowseFiltersDialog {
         Button excludeRow = row(form);
         Button orderRow = row(form);
         Runnable update = () -> {
-            languageRow.setText("Язык · " + (language.isEmpty() ? "любой" : FilterLabels.language(language)));
-            genreRow.setText("Жанр · " + (genre.isEmpty() ? "любой" : FilterLabels.genre(genre)));
-            excludeRow.setText(excluded.isEmpty() ? "Чёрный список жанров"
-                    : "Чёрный список жанров · " + excluded.size());
-            orderRow.setText("Сортировка · " + SORT_LABELS[orderIndex(order)]);
+            languageRow.setText(UiLanguage.text(R.string.filter_language_row,
+                    language.isEmpty() ? UiLanguage.text(R.string.filter_any) : FilterLabels.language(language)));
+            genreRow.setText(UiLanguage.text(R.string.filter_genre_row,
+                    genre.isEmpty() ? UiLanguage.text(R.string.filter_any) : FilterLabels.genre(genre)));
+            excludeRow.setText(excluded.isEmpty() ? UiLanguage.text(R.string.filter_excluded)
+                    : UiLanguage.text(R.string.filter_exclude_row, excluded.size()));
+            orderRow.setText(UiLanguage.text(R.string.filter_sort_row, sortLabel(order)));
         };
         update.run();
-        languageRow.setOnClickListener(view -> choose("Язык", "Любой язык", languages, language,
+        languageRow.setOnClickListener(view -> choose(UiLanguage.text(R.string.filter_language),
+                UiLanguage.text(R.string.filter_any_language), languages, language,
                 FilterLabels::language, choice -> { language = choice; update.run(); }));
         genreRow.setOnClickListener(view -> {
             ArrayList<String> includedGenres = new ArrayList<>(genres);
             includedGenres.removeAll(excluded);
-            choose("Жанр", "Любой жанр", includedGenres, genre, FilterLabels::genre,
+            choose(UiLanguage.text(R.string.filter_genre), UiLanguage.text(R.string.filter_any_genre),
+                    includedGenres, genre, FilterLabels::genre,
                     choice -> { genre = choice; update.run(); });
         });
         excludeRow.setOnClickListener(view -> chooseExcluded(update));
-        orderRow.setOnClickListener(view -> new AlertDialog.Builder(activity).setTitle("Сортировка")
-                .setSingleChoiceItems(SORT_LABELS, orderIndex(order), (dialog, which) -> {
+        orderRow.setOnClickListener(view -> new AlertDialog.Builder(activity)
+                .setTitle(UiLanguage.text(R.string.filter_sort))
+                .setSingleChoiceItems(sortLabels(), orderIndex(order), (dialog, which) -> {
                     order = SORT_ORDERS[which];
                     update.run();
                     dialog.dismiss();
                 })
-                .setNegativeButton("Отмена", null)
+                .setNegativeButton(UiLanguage.text(R.string.filter_cancel), null)
                 .show());
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(form);
-        new AlertDialog.Builder(activity).setTitle("Фильтры каталога").setView(scroll)
-                .setNeutralButton("Сбросить", (dialog, which) ->
+        new AlertDialog.Builder(activity).setTitle(UiLanguage.text(R.string.filter_title)).setView(scroll)
+                .setNeutralButton(UiLanguage.text(R.string.filter_reset), (dialog, which) ->
                         apply.filters("", "", Collections.emptySet(), CatalogDb.ORDER_DEFAULT))
-                .setPositiveButton("Применить", (dialog, which) -> apply.filters(language, genre, excluded, order))
-                .setNegativeButton("Отмена", null)
+                .setPositiveButton(UiLanguage.text(R.string.filter_apply),
+                        (dialog, which) -> apply.filters(language, genre, excluded, order))
+                .setNegativeButton(UiLanguage.text(R.string.filter_cancel), null)
                 .show();
     }
 
@@ -102,8 +111,8 @@ final class BrowseFiltersDialog {
         ArrayList<String> parts = new ArrayList<>(4);
         if (!language.isEmpty()) parts.add(FilterLabels.language(language));
         if (!genre.isEmpty()) parts.add(FilterLabels.genre(genre));
-        if (!excluded.isEmpty()) parts.add("В чёрном списке: " + excluded.size());
-        if (orderIndex(order) > 0) parts.add(SORT_LABELS[orderIndex(order)]);
+        if (!excluded.isEmpty()) parts.add(UiLanguage.text(R.string.filter_excluded_summary, excluded.size()));
+        if (orderIndex(order) > 0) parts.add(sortLabel(order));
         return String.join(" · ", parts);
     }
 
@@ -116,7 +125,7 @@ final class BrowseFiltersDialog {
         EditText search = new EditText(activity);
         search.setSingleLine(true);
         search.setTextSize(16);
-        search.setHint("Найти жанр");
+        search.setHint(UiLanguage.text(R.string.filter_search_genre));
         body.addView(search, new LinearLayout.LayoutParams(-1, -2));
         ListView choices = new ListView(activity);
         choices.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
@@ -158,13 +167,13 @@ final class BrowseFiltersDialog {
             @Override public void afterTextChanged(Editable text) {}
         });
         update.run();
-        new AlertDialog.Builder(activity).setTitle("Чёрный список жанров").setView(body)
-                .setNeutralButton("Очистить", (dialog, which) -> {
+        new AlertDialog.Builder(activity).setTitle(UiLanguage.text(R.string.filter_excluded)).setView(body)
+                .setNeutralButton(UiLanguage.text(R.string.filter_clear), (dialog, which) -> {
                     excluded.clear();
                     onChanged.run();
                 })
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Готово", (dialog, which) -> {
+                .setNegativeButton(UiLanguage.text(R.string.filter_cancel), null)
+                .setPositiveButton(UiLanguage.text(R.string.filter_done), (dialog, which) -> {
                     excluded = selected;
                     if (excluded.contains(genre)) genre = "";
                     onChanged.run();
@@ -181,14 +190,14 @@ final class BrowseFiltersDialog {
             String before = i > 0 ? name.apply(codes.get(i - 1)) : "";
             String after = i + 1 < codes.size() ? name.apply(codes.get(i + 1)) : "";
             names[i + 1] = label.equals(before) || label.equals(after)
-                    ? label + " (" + codes.get(i) + ")" : label;
+                    ? UiLanguage.text(R.string.filter_duplicate_label, label, codes.get(i)) : label;
         }
         new AlertDialog.Builder(activity).setTitle(title)
                 .setSingleChoiceItems(names, codes.indexOf(value) + 1, (dialog, which) -> {
                     onChoose.accept(which == 0 ? "" : codes.get(which - 1));
                     dialog.dismiss();
                 })
-                .setNegativeButton("Отмена", null).show();
+                .setNegativeButton(UiLanguage.text(R.string.filter_cancel), null).show();
     }
 
     private Button row(LinearLayout form) {
@@ -206,12 +215,24 @@ final class BrowseFiltersDialog {
     private static List<String> sorted(List<String> options, Function<String, String> name) {
         ArrayList<String> codes = new ArrayList<>(options);
         codes.removeIf(String::isEmpty);
-        Collator alphabet = Collator.getInstance(new Locale("ru"));
+        Collator alphabet = Collator.getInstance(UiLanguage.locale());
         codes.sort((left, right) -> {
             int cmp = alphabet.compare(name.apply(left), name.apply(right));
             return cmp != 0 ? cmp : left.compareTo(right);
         });
         return codes;
+    }
+
+    private static String sortLabel(int order) {
+        return UiLanguage.text(SORT_LABEL_IDS[orderIndex(order)]);
+    }
+
+    private static String[] sortLabels() {
+        String[] labels = new String[SORT_LABEL_IDS.length];
+        for (int index = 0; index < SORT_LABEL_IDS.length; index++) {
+            labels[index] = UiLanguage.text(SORT_LABEL_IDS[index]);
+        }
+        return labels;
     }
 
     private static int orderIndex(int order) {

@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -73,6 +74,8 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import static ru.knigotor.UiLanguage.text;
+
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -80,7 +83,6 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -163,6 +165,7 @@ public final class MainActivity extends Activity {
     private int sortOrder;
     private boolean restoringLibrary;
     private boolean pendingAppearanceChange;
+    private boolean pendingLaunchTorrent;
     private BookCardDialog bookCard;
     private Dialog sourcePicker;
     private SourcesScreen sourcesScreen;
@@ -207,6 +210,12 @@ public final class MainActivity extends Activity {
     private ListView list;
     private ProgressBar progress;
     private BookAdapter adapter;
+
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(UiLanguage.wrap(base));
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -259,7 +268,23 @@ public final class MainActivity extends Activity {
         BackgroundRatings.addListener(backgroundRatingsChanged);
         restoreLibrary();
         BackgroundRatings.reconcile(this);
-        if (state == null) openTorrentIntent(getIntent());
+        pendingLaunchTorrent = state == null;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        automaticIndex.activityStarted(this);
+        if (pendingLaunchTorrent) {
+            pendingLaunchTorrent = false;
+            openTorrentIntent(getIntent());
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        automaticIndex.activityStopped(this);
+        super.onStop();
     }
 
     @Override
@@ -282,7 +307,7 @@ public final class MainActivity extends Activity {
         if (running == null && pendingFile == null) {
             importBundle(uri, null);
         } else {
-            android.widget.Toast.makeText(this, "Дождись окончания текущей операции.",
+            android.widget.Toast.makeText(this, text(R.string.main_wait_for_the_current_operation_to_finish),
                     android.widget.Toast.LENGTH_SHORT).show();
         }
         return true;
@@ -501,7 +526,7 @@ public final class MainActivity extends Activity {
         mainHeader.setGravity(Gravity.CENTER_VERTICAL);
         mainHeader.setPadding(dp(16), dp(8), dp(12), dp(6));
         LinearLayout titles = vertical();
-        topTitle = label("Каталог", 27, appearance.ink, false);
+        topTitle = label(text(R.string.main_catalog), 27, appearance.ink, false);
         topTitle.setTypeface(Appearance.serif());
         topTitle.setLetterSpacing(-0.035f);
         if (Build.VERSION.SDK_INT >= 28) topTitle.setAccessibilityHeading(true);
@@ -511,10 +536,10 @@ public final class MainActivity extends Activity {
         sourceLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         addTop(titles, sourceLabel, 2);
         mainHeader.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        addSourceButton = iconButton(R.drawable.ic_ui_add, "Добавить источник", true);
+        addSourceButton = iconButton(R.drawable.ic_ui_add, text(R.string.main_add_a_source), true);
         addSourceButton.setOnClickListener(view -> showAddSource());
         mainHeader.addView(addSourceButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        menu = iconButton(R.drawable.ic_ui_settings, "Настройки", false);
+        menu = iconButton(R.drawable.ic_ui_settings, text(R.string.main_settings), false);
         menu.setOnClickListener(this::showMenu);
         mainHeader.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(mainHeader);
@@ -522,15 +547,15 @@ public final class MainActivity extends Activity {
         catalogPane = vertical();
         LinearLayout controls = vertical();
         controls.setPadding(dp(16), dp(4), dp(16), dp(7));
-        backToCatalog = button("‹ Каталог", false);
+        backToCatalog = button(text(R.string.main_catalog_4), false);
         backToCatalog.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        backToCatalog.setContentDescription("Вернуться к каталогу");
+        backToCatalog.setContentDescription(text(R.string.main_back_to_catalog));
         backToCatalog.setOnClickListener(view -> leaveAuthor());
         backToCatalog.setMinHeight(dp(48));
         controls.addView(backToCatalog, new LinearLayout.LayoutParams(-2, -2));
 
         search = searchInput();
-        ImageButton clear = iconButton(R.drawable.ic_ui_close, "Очистить поиск", false);
+        ImageButton clear = iconButton(R.drawable.ic_ui_close, text(R.string.main_clear_search), false);
         clear.setOnClickListener(view -> search.setText(""));
         clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
         catalogSearchBar = searchBar(search, clear);
@@ -558,16 +583,16 @@ public final class MainActivity extends Activity {
         });
         browseActions = horizontal();
         browseActions.setGravity(Gravity.CENTER_VERTICAL);
-        filtersButton = chip("Фильтры", false);
+        filtersButton = chip(text(R.string.main_filters), false);
         filtersButton.setOnClickListener(view -> showFilters());
-        currentSource = chip("Источники", false);
+        currentSource = chip(text(R.string.main_sources), false);
         currentSource.setOnClickListener(view -> chooseSearchScope());
-        mediaButton = chip("Формат", false);
+        mediaButton = chip(text(R.string.main_format), false);
         mediaButton.setOnClickListener(view -> pickMedia());
         addBrowseButton(filtersButton);
         addBrowseButton(mediaButton);
         addBrowseButton(currentSource);
-        randomButton = iconButton(R.drawable.ic_ui_dice, "Случайная книга", false);
+        randomButton = iconButton(R.drawable.ic_ui_dice, text(R.string.main_random_book), false);
         randomButton.setOnClickListener(view -> findRandom());
         LinearLayout.LayoutParams randomSpace = new LinearLayout.LayoutParams(dp(48), dp(48));
         randomSpace.setMarginStart(dp(4));
@@ -578,7 +603,7 @@ public final class MainActivity extends Activity {
         activeFilters.setEllipsize(android.text.TextUtils.TruncateAt.END);
         activeFilters.setPadding(dp(2), 0, dp(2), 0);
         addTop(controls, activeFilters, 4);
-        ratingsButton = button("Обновить оценки в списке", false);
+        ratingsButton = button(text(R.string.main_refresh_ratings_in_this_list), false);
         ratingsButton.setMinHeight(dp(48));
         ratingsButton.setOnClickListener(view -> loadRatings());
         addTop(controls, ratingsButton, 3);
@@ -720,11 +745,11 @@ public final class MainActivity extends Activity {
             renderAuxiliary();
             return;
         }
-        topTitle.setText(tab == TAB_SHELF ? "Полка" : tab == TAB_DISCOVER ? "Подборки" : "Каталог");
+        topTitle.setText(tab == TAB_SHELF ? text(R.string.main_shelf) : tab == TAB_DISCOVER ? text(R.string.main_discover) : text(R.string.main_catalog));
         sourceLabel.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
         addSourceButton.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
         navigation.removeAllViews();
-        String[] titles = {"Каталог", "Подборки", "Полка"};
+        String[] titles = {text(R.string.main_catalog), text(R.string.main_discover), text(R.string.main_shelf)};
         int[] icons = {R.drawable.ic_nav_catalog, R.drawable.ic_nav_explore, R.drawable.ic_nav_shelf};
         for (int destination : new int[]{TAB_CATALOG, TAB_DISCOVER, TAB_SHELF}) {
             boolean selected = tab == destination;
@@ -759,14 +784,14 @@ public final class MainActivity extends Activity {
     }
 
     private void pickMedia() {
-        new AlertDialog.Builder(this).setTitle("Тип книги")
-                .setSingleChoiceItems(new String[]{"Текст и аудио", "Текстовые книги", "Аудиокниги"},
+        new AlertDialog.Builder(this).setTitle(text(R.string.main_book_type))
+                .setSingleChoiceItems(new String[]{text(R.string.main_books_and_audiobooks), text(R.string.main_text_books), text(R.string.main_audiobooks)},
                         mediaFilter, (dialog, index) -> {
                             mediaFilter = index;
                             dialog.dismiss();
                             updateBrowseControls();
                             resetSearch(false);
-                        }).setNegativeButton("Отмена", null).show();
+                        }).setNegativeButton(text(R.string.main_cancel), null).show();
     }
 
     private LinearLayout collectionBody() {
@@ -793,15 +818,15 @@ public final class MainActivity extends Activity {
             LinearLayout panel = vertical();
             panel.setPadding(dp(18), dp(18), dp(18), dp(18));
             panel.setBackground(round(appearance.card, 20, appearance.surfaceOutline));
-            TextView title = label(loading ? "Готовлю подборки…" : "Подборки из твоих библиотек",
+            TextView title = label(loading ? text(R.string.main_loading_recommendations) : text(R.string.main_discover_books_from_your_libraries),
                     21, appearance.ink, true);
             if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
             panel.addView(title);
-            addTop(panel, label(loading ? "Они появятся после индексации."
-                    : "Подключи источник, чтобы увидеть жанры, рейтинги и случайные рекомендации.",
+            addTop(panel, label(loading ? text(R.string.main_recommendations_will_appear_after_indexing)
+                    : text(R.string.main_add_a_source_to_see_genres_top_rated_books),
                     14, appearance.muted, false), 8);
             if (!loading) {
-                Button add = button("Добавить источник", true);
+                Button add = button(text(R.string.main_add_a_source), true);
                 add.setMinHeight(dp(48));
                 add.setOnClickListener(view -> showAddSource());
                 addTop(panel, add, 14);
@@ -817,7 +842,7 @@ public final class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable text) { discoveryQuery = text.toString(); }
         });
-        ImageButton submit = iconButton(R.drawable.ic_ui_next, "Найти в каталоге", false);
+        ImageButton submit = iconButton(R.drawable.ic_ui_next, text(R.string.main_search_the_catalog), false);
         Runnable find = () -> goCatalog(discoverSearch.getText().toString().trim(), discoveryMedia,
                 null, null, discoverSearch.length() == 0);
         submit.setOnClickListener(view -> find.run());
@@ -830,7 +855,7 @@ public final class MainActivity extends Activity {
         if (restoreFocus && discoverSearch.requestFocus()) discoverSearch.setSelection(discoverSearch.length());
 
         LinearLayout modes = horizontal();
-        String[] names = {"Всё", "Книги", "Аудио"};
+        String[] names = {text(R.string.main_all), text(R.string.main_books), text(R.string.main_audio)};
         for (int type = 0; type < names.length; type++) {
             int selection = type;
             Button option = chip(names[type], type == discoveryMedia);
@@ -859,7 +884,7 @@ public final class MainActivity extends Activity {
                 Log.w("KnigoTorrent", "Discovery", error);
                 post(() -> {
                     if (request != discoveryRequest || body.getParent() != collectionPane) return;
-                    addTop(shelves, label("Не удалось открыть подборки. Каталог доступен на соседней вкладке.",
+                    addTop(shelves, label(text(R.string.main_could_not_load_recommendations_you_can_still_use_the),
                             14, appearance.muted, false), 8);
                 });
             }
@@ -878,13 +903,13 @@ public final class MainActivity extends Activity {
             }
             addTop(body, horizontalStrip(genres), 14);
         }
-        addDiscoveryShelf(body, "Высокие оценки", result.highlyRated, discoveryMedia, CatalogDb.ORDER_RATING, covers);
-        addDiscoveryShelf(body, "Аудиокниги", result.audio, 2, CatalogDb.ORDER_DEFAULT,
+        addDiscoveryShelf(body, text(R.string.main_top_rated), result.highlyRated, discoveryMedia, CatalogDb.ORDER_RATING, covers);
+        addDiscoveryShelf(body, text(R.string.main_audiobooks), result.audio, 2, CatalogDb.ORDER_DEFAULT,
                 result.highlyRated.isEmpty() ? covers : null);
-        addDiscoveryShelf(body, "Ещё из каталога", result.more, discoveryMedia, CatalogDb.ORDER_DEFAULT,
+        addDiscoveryShelf(body, text(R.string.main_more_from_the_catalog), result.more, discoveryMedia, CatalogDb.ORDER_DEFAULT,
                 result.highlyRated.isEmpty() && result.audio.isEmpty() ? covers : null);
         if (result.featured == null) {
-            TextView empty = label("Подходящие книги можно поискать в каталоге.", 14, appearance.muted, false);
+            TextView empty = label(text(R.string.main_try_searching_the_catalog_for_more_books), 14, appearance.muted, false);
             addTop(body, empty, 4);
         }
     }
@@ -901,7 +926,7 @@ public final class MainActivity extends Activity {
         copyWidth.leftMargin = dp(16);
         feature.addView(copy, copyWidth);
         if (!hit.book.seriesNumber.isEmpty()) {
-            copy.addView(label("Книга " + hit.book.seriesNumber + " в серии", 11, appearance.heroMuted, true));
+            copy.addView(label(text(R.string.main_book_in_series, hit.book.seriesNumber), 11, appearance.heroMuted, true));
         }
         TextView title = label(hit.workTitle, 26, appearance.heroInk, false);
         title.setTypeface(Appearance.serif());
@@ -917,9 +942,9 @@ public final class MainActivity extends Activity {
         if (hit.rating != null && hit.rating.score != null) {
             addTop(copy, label(shortRating(hit.rating), 12, 0xffeeca84, true), 3);
         }
-        TextView open = label("Открыть  ›", 12, appearance.heroMuted, true);
+        TextView open = label(text(R.string.main_open), 12, appearance.heroMuted, true);
         addTop(copy, open, 7);
-        feature.setContentDescription(hit.workTitle + ", открыть книгу");
+        feature.setContentDescription(hit.workTitle + text(R.string.main_open_book));
         feature.setFocusable(true);
         feature.setOnClickListener(view -> chooseDownload(hit));
         return feature;
@@ -933,8 +958,8 @@ public final class MainActivity extends Activity {
         TextView name = label(title, 21, appearance.ink, true);
         name.setLetterSpacing(-0.035f);
         heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-        Button all = button("Все", false);
-        all.setContentDescription("Все книги: " + title);
+        Button all = button(text(R.string.main_all_35), false);
+        all.setContentDescription(text(R.string.main_all_books) + title);
         all.setOnClickListener(view -> goCatalog("", type, "", order, false));
         heading.addView(all, new LinearLayout.LayoutParams(-2, dp(44)));
         addTop(body, heading, 14);
@@ -992,7 +1017,7 @@ public final class MainActivity extends Activity {
     }
 
     private static String shortRating(CatalogDb.Rating rating) {
-        NumberFormat number = NumberFormat.getNumberInstance(new Locale("ru"));
+        NumberFormat number = NumberFormat.getNumberInstance(UiLanguage.locale());
         number.setMaximumFractionDigits(2);
         return "★ " + number.format(rating.score) + " / 10";
     }
@@ -1068,10 +1093,10 @@ public final class MainActivity extends Activity {
         LinearLayout header = horizontal();
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(6), dp(20), dp(6));
-        ImageButton back = iconButton(R.drawable.ic_ui_back, "Назад", false);
+        ImageButton back = iconButton(R.drawable.ic_ui_back, text(R.string.main_back), false);
         back.setOnClickListener(view -> closeAuxiliary());
         header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView heading = label("Настройки", 25, appearance.ink, false);
+        TextView heading = label(text(R.string.main_settings), 25, appearance.ink, false);
         heading.setTypeface(Appearance.serif());
         header.addView(heading);
         auxiliaryPane.addView(header);
@@ -1081,18 +1106,20 @@ public final class MainActivity extends Activity {
         options.setPadding(dp(20), dp(2), dp(20), dp(20));
         scroll.addView(options);
         int count = sourceRegistry.all().size();
-        String[] themes = {"Как в системе", "Светлая", "Тёмная"};
-        addSettingsRow(options, "Источники книг", "Подключено: " + count, this::showSources);
-        addSettingsRow(options, "Оформление", themes[Appearance.preference(this)], this::showThemePicker);
-        addSettingsRow(options, "Цветовая гамма", Appearance.PALETTES[Appearance.palette(this)], this::showPalettePicker);
-        addSettingsRow(options, "Обложки онлайн", BookCovers.enabled(this) ? "Включены" : "Только сохранённые",
+        String[] themes = {text(R.string.main_follow_system), text(R.string.main_light), text(R.string.main_dark)};
+        addSettingsRow(options, text(R.string.main_book_sources), text(R.string.main_connected) + count, this::showSources);
+        addSettingsRow(options, text(R.string.main_interface_language),
+                languageLabels()[languageSelection()], this::showLanguagePicker);
+        addSettingsRow(options, text(R.string.main_appearance), themes[Appearance.preference(this)], this::showThemePicker);
+        addSettingsRow(options, text(R.string.main_color_scheme), Appearance.paletteName(Appearance.palette(this)), this::showPalettePicker);
+        addSettingsRow(options, text(R.string.main_online_covers), BookCovers.enabled(this) ? text(R.string.main_on) : text(R.string.main_cached_only),
                 this::showCoversSetting);
         BackgroundRatings.Settings ratings = BackgroundRatings.settings(this);
-        String ratingConditions = (ratings.wifiOnly ? "Только Wi‑Fi" : "Любая сеть")
-                + (ratings.requiresCharging ? " · Только на зарядке" : " · От батареи и на зарядке");
-        addSettingsRow(options, "Автообновление оценок", ratings.enabled ? ratingConditions : "Выключено",
+        String ratingConditions = (ratings.wifiOnly ? text(R.string.main_wi_fi_only) : text(R.string.main_any_network))
+                + (ratings.requiresCharging ? text(R.string.main_only_while_charging) : text(R.string.main_on_battery_or_charging));
+        addSettingsRow(options, text(R.string.main_automatic_rating_updates), ratings.enabled ? ratingConditions : text(R.string.main_off),
                 this::showBackgroundRatingsSetting);
-        addSettingsRow(options, "Конвертировать локальный FB2", "EPUB или TXT", () -> pick(PICK_FB2));
+        addSettingsRow(options, text(R.string.main_convert_a_local_fb2_file), text(R.string.main_epub_or_txt), () -> pick(PICK_FB2));
         auxiliaryPane.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     }
 
@@ -1127,11 +1154,11 @@ public final class MainActivity extends Activity {
     }
 
     private String sourceStatus(SourceRegistry.Source entry) {
-        if (entry.opds()) return "Подключён";
+        if (entry.opds()) return text(R.string.main_connected_56);
         IndexedSource indexed = indexedSource(entry.id);
         String status = automaticIndex.status(entry.id);
-        String count = indexed == null ? "" : number(indexed.count) + " записей";
-        if (status == null) return count.isEmpty() ? "Подготовка каталога" : count;
+        String count = indexed == null ? "" : UiCopy.catalogCount(indexed.count);
+        if (status == null) return count.isEmpty() ? text(R.string.main_preparing_the_catalog) : count;
         return count.isEmpty() ? status : count + " · " + status;
     }
 
@@ -1168,23 +1195,23 @@ public final class MainActivity extends Activity {
         panel.addView(grip, gripSize);
         LinearLayout heading = horizontal();
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = label("Добавить источник", 24, appearance.ink, false);
+        TextView title = label(text(R.string.main_add_a_source), 24, appearance.ink, false);
         title.setTypeface(Appearance.serif());
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        ImageButton close = iconButton(R.drawable.ic_ui_close, "Закрыть", true);
+        ImageButton close = iconButton(R.drawable.ic_ui_close, text(R.string.main_close), true);
         close.setOnClickListener(view -> sheet.dismiss());
         heading.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         addTop(panel, heading, 8);
 
-        addSettingsRow(panel, "Архив ZIP, .torrent или список magnet", "Выбрать файл", () -> {
+        addSettingsRow(panel, text(R.string.main_zip_torrent_file_or_magnet_list), text(R.string.main_choose_file), () -> {
             sheet.dismiss();
             pick(PICK_TORRENT);
         });
-        addSettingsRow(panel, "Magnet-ссылка", "Вставить ссылку", () -> {
+        addSettingsRow(panel, text(R.string.main_magnet_link), text(R.string.main_paste_link), () -> {
             sheet.dismiss();
             askMagnet();
         });
-        addSettingsRow(panel, "Каталог OPDS", "Указать адрес", () -> {
+        addSettingsRow(panel, text(R.string.main_opds_catalog), text(R.string.main_enter_address), () -> {
             sheet.dismiss();
             showOpdsForm();
         });
@@ -1212,13 +1239,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showCoversSetting() {
-        new AlertDialog.Builder(this).setTitle("Обложки онлайн")
-                .setSingleChoiceItems(new String[]{"Загружать в подборках и карточках", "Использовать сохранённые"},
+        new AlertDialog.Builder(this).setTitle(text(R.string.main_online_covers))
+                .setSingleChoiceItems(new String[]{text(R.string.main_load_on_discover_and_in_book_details), text(R.string.main_use_cached_covers)},
                         BookCovers.enabled(this) ? 0 : 1, (dialog, choice) -> {
                             BookCovers.setEnabled(this, choice == 0);
                             dialog.dismiss();
                             if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
-                        }).setNegativeButton("Закрыть", null).show();
+                        }).setNegativeButton(text(R.string.main_close), null).show();
     }
 
     private void showBackgroundRatingsSetting() {
@@ -1226,28 +1253,28 @@ public final class MainActivity extends Activity {
         LinearLayout options = vertical();
         options.setPadding(dp(22), dp(6), dp(22), dp(8));
         Switch enabled = new Switch(this);
-        enabled.setText("Обновлять в фоне");
+        enabled.setText(text(R.string.main_update_in_the_background));
         enabled.setChecked(current.enabled);
         enabled.setMinHeight(dp(48));
         options.addView(enabled, new LinearLayout.LayoutParams(-1, -2));
 
-        addTop(options, label("Сеть", 13, appearance.muted, true), 12);
+        addTop(options, label(text(R.string.main_network), 13, appearance.muted, true), 12);
         RadioGroup networks = new RadioGroup(this);
         RadioButton any = new RadioButton(this);
         any.setId(View.generateViewId());
-        any.setText("Любая сеть");
+        any.setText(text(R.string.main_any_network));
         any.setMinHeight(dp(48));
         networks.addView(any);
         RadioButton wifi = new RadioButton(this);
         wifi.setId(View.generateViewId());
-        wifi.setText("Только Wi‑Fi");
+        wifi.setText(text(R.string.main_wi_fi_only));
         wifi.setMinHeight(dp(48));
         networks.addView(wifi);
         networks.check(current.wifiOnly ? wifi.getId() : any.getId());
         options.addView(networks);
 
         CheckBox charging = new CheckBox(this);
-        charging.setText("Только на зарядке");
+        charging.setText(text(R.string.main_only_while_charging_70));
         charging.setChecked(current.requiresCharging);
         charging.setMinHeight(dp(48));
         addTop(options, charging, 8);
@@ -1264,10 +1291,10 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(options);
         new AlertDialog.Builder(this)
-                .setTitle("Автообновление оценок")
+                .setTitle(text(R.string.main_automatic_rating_updates))
                 .setView(scroll)
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Сохранить", (dialog, which) -> {
+                .setNegativeButton(text(R.string.main_cancel), null)
+                .setPositiveButton(text(R.string.main_save), (dialog, which) -> {
                     BackgroundRatings.configure(this, enabled.isChecked(), wifi.isChecked(), charging.isChecked());
                     if (auxiliaryPage == PAGE_SETTINGS) renderAuxiliary();
                 }).show();
@@ -1283,18 +1310,18 @@ public final class MainActivity extends Activity {
     private void chooseSearchScope() {
         List<IndexedSource> ready = indexedSources;
         List<String> labels = new ArrayList<>();
-        labels.add("Все библиотеки");
+        labels.add(text(R.string.main_all_libraries));
         int checked = 0;
         for (IndexedSource entry : ready) {
             labels.add(entry.source.name);
             if (entry.source.id.equals(scopeId)) checked = labels.size() - 1;
         }
-        new AlertDialog.Builder(this).setTitle("Где искать")
+        new AlertDialog.Builder(this).setTitle(text(R.string.main_search_in))
                 .setSingleChoiceItems(labels.toArray(new String[0]), checked, (dialog, index) -> {
                     dialog.dismiss();
                     selectScope(index == 0 ? null : ready.get(index - 1).source.id);
-                }).setNeutralButton("Источники", (dialog, index) -> showSources())
-                .setNegativeButton("Закрыть", null).show();
+                }).setNeutralButton(text(R.string.main_sources), (dialog, index) -> showSources())
+                .setNegativeButton(text(R.string.main_close), null).show();
     }
 
     private void selectScope(String id) {
@@ -1305,52 +1332,51 @@ public final class MainActivity extends Activity {
     private void sourceActions(SourceRegistry.Source target) {
         if (target.opds()) {
             new AlertDialog.Builder(this).setTitle(target.name)
-                    .setItems(new String[]{"Открыть каталог", "Отключить источник"}, (dialog, index) -> {
+                    .setItems(new String[]{text(R.string.main_open_catalog), text(R.string.main_remove_source)}, (dialog, index) -> {
                         if (index == 0) openOpds(target);
                         else disconnect(target);
-                    }).setNegativeButton("Назад", (dialog, index) -> showSources()).show();
+                    }).setNegativeButton(text(R.string.main_back), (dialog, index) -> showSources()).show();
             return;
         }
         List<String> actions = new ArrayList<>();
-        actions.add(indexedSource(target.id) == null ? "Запустить автоиндексацию" : "Показать книги источника");
-        actions.add("Добавить .torrent или ZIP к источнику");
-        if (!target.magnets.isEmpty()) actions.add("Подключить magnet · " + target.magnets.size());
-        if (!target.parts.isEmpty()) {
-            actions.add("Импортировать INPX с телефона");
-            actions.add("Выбрать индекс из раздачи");
+        List<Runnable> callbacks = new ArrayList<>();
+        actions.add(indexedSource(target.id) == null ? text(R.string.main_start_automatic_indexing) : text(R.string.main_show_books_from_this_source));
+        callbacks.add(() -> {
+            if (indexedSource(target.id) == null) automaticIndex.retry(target);
+            else {
+                auxiliaryPage = 0;
+                tab = TAB_CATALOG;
+                selectScope(target.id);
+                updateTab();
+            }
+        });
+        actions.add(text(R.string.main_add_a_torrent_or_zip_file_to_this_source));
+        callbacks.add(() -> {
+            nextPartSource = target.id;
+            pick(PICK_SOURCE_PART);
+        });
+        if (!target.magnets.isEmpty()) {
+            actions.add(text(R.string.main_add_magnet_links) + target.magnets.size());
+            callbacks.add(() -> showMagnets(target));
         }
-        actions.add("Отключить источник");
+        if (!target.parts.isEmpty()) {
+            actions.add(text(R.string.main_import_inpx_from_this_device));
+            callbacks.add(() -> openTorrentLibrary(target, () -> pick(PICK_INDEX)));
+            actions.add(text(R.string.main_choose_an_index_from_the_torrent));
+            callbacks.add(() -> openTorrentLibrary(target, () -> chooseLibraryIndex(library)));
+        }
+        actions.add(text(R.string.main_remove_source));
+        callbacks.add(() -> disconnect(target));
         new AlertDialog.Builder(this).setTitle(target.name)
-                .setItems(actions.toArray(new String[0]), (dialog, index) -> {
-                    String selected = actions.get(index);
-                    if (index == 0) {
-                        if (indexedSource(target.id) == null) automaticIndex.retry(target);
-                        else {
-                            auxiliaryPage = 0;
-                            tab = TAB_CATALOG;
-                            selectScope(target.id);
-                            updateTab();
-                        }
-                    } else if (index == 1) {
-                        nextPartSource = target.id;
-                        pick(PICK_SOURCE_PART);
-                    } else if (selected.startsWith("Подключить magnet")) {
-                        showMagnets(target);
-                    } else if (selected.startsWith("Импортировать INPX")) {
-                        openTorrentLibrary(target, () -> pick(PICK_INDEX));
-                    } else if (selected.startsWith("Выбрать индекс")) {
-                        openTorrentLibrary(target, () -> chooseLibraryIndex(library));
-                    } else {
-                        disconnect(target);
-                    }
-                }).setNegativeButton("Назад", (dialog, index) -> showSources()).show();
+                .setItems(actions.toArray(new String[0]), (dialog, index) -> callbacks.get(index).run())
+                .setNegativeButton(text(R.string.main_back), (dialog, index) -> showSources()).show();
     }
 
     private void disconnect(SourceRegistry.Source target) {
-        new AlertDialog.Builder(this).setTitle("Отключить источник?")
-                .setMessage("«" + target.name + "» исчезнет из списка источников. Скачанные файлы останутся на телефоне.")
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Отключить", (dialog, index) -> run("Отключаю источник…", task -> {
+        new AlertDialog.Builder(this).setTitle(text(R.string.main_remove_source_85))
+                .setMessage(text(R.string.main_remove_source_message, target.name))
+                .setNegativeButton(text(R.string.main_cancel), null)
+                .setPositiveButton(text(R.string.main_remove), (dialog, index) -> run(text(R.string.main_removing_source), task -> {
                     sourceRegistry.disconnect(target.id);
                     automaticIndex.cancel(target.id);
                     if (target.id.equals(preferences.getString("active-source-v2", null))
@@ -1362,29 +1388,60 @@ public final class MainActivity extends Activity {
                         if (target.id.equals(scopeId)) scopeId = null;
                         refreshCatalogues();
                     });
-                    task.success("Источник отключён.", this::showSources);
+                    task.success(text(R.string.main_source_removed), this::showSources);
                 })).show();
+    }
+
+    private static final String[] UI_LANGUAGES = {
+            UiLanguage.SYSTEM, UiLanguage.ENGLISH, UiLanguage.RUSSIAN
+    };
+
+    private String[] languageLabels() {
+        return new String[]{text(R.string.main_follow_system), text(R.string.main_language_english),
+                text(R.string.main_language_russian)};
+    }
+
+    private int languageSelection() {
+        String current = UiLanguage.preference(this);
+        for (int i = 0; i < UI_LANGUAGES.length; i++) {
+            if (UI_LANGUAGES[i].equals(current)) return i;
+        }
+        return 0;
+    }
+
+    private void showLanguagePicker() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.main_interface_language)
+                .setSingleChoiceItems(languageLabels(), languageSelection(), (dialog, choice) -> {
+                    dialog.dismiss();
+                    if (choice == languageSelection()) return;
+                    UiLanguage.setPreference(this, UI_LANGUAGES[choice]);
+                    recreate();
+                })
+                .setNegativeButton(text(R.string.main_cancel), null).show();
     }
 
     private void showThemePicker() {
         int current = Appearance.preference(this);
         new AlertDialog.Builder(this)
-                .setTitle("Оформление")
-                .setSingleChoiceItems(new String[]{"Как в системе", "Светлое", "Тёмное"}, current, (dialog, choice) -> {
+                .setTitle(text(R.string.main_appearance))
+                .setSingleChoiceItems(new String[]{text(R.string.main_follow_system), text(R.string.main_light_90), text(R.string.main_dark_91)}, current, (dialog, choice) -> {
                     Appearance.setPreference(this, choice);
                     dialog.dismiss();
                     if (appearance.dark != Appearance.resolve(this).dark) recreate();
-                }).setNegativeButton("Отмена", null).show();
+                }).setNegativeButton(text(R.string.main_cancel), null).show();
     }
 
     private void showPalettePicker() {
         int current = Appearance.palette(this);
-        new AlertDialog.Builder(this).setTitle("Цветовая гамма")
-                .setSingleChoiceItems(Appearance.PALETTES, current, (dialog, choice) -> {
+        String[] palettes = new String[Appearance.PALETTE_COUNT];
+        for (int i = 0; i < palettes.length; i++) palettes[i] = Appearance.paletteName(i);
+        new AlertDialog.Builder(this).setTitle(text(R.string.main_color_scheme))
+                .setSingleChoiceItems(palettes, current, (dialog, choice) -> {
                     Appearance.setPalette(this, choice);
                     dialog.dismiss();
                     if (current != choice) recreate();
-                }).setNegativeButton("Отмена", null).show();
+                }).setNegativeButton(text(R.string.main_cancel), null).show();
     }
 
     private EditText field(LinearLayout body, String hint, int inputType) {
@@ -1399,13 +1456,13 @@ public final class MainActivity extends Activity {
     private void showOpdsForm() {
         LinearLayout form = vertical();
         form.setPadding(dp(22), dp(8), dp(22), dp(7));
-        EditText title = field(form, "Название (необязательно)", InputType.TYPE_CLASS_TEXT);
+        EditText title = field(form, text(R.string.main_name_optional), InputType.TYPE_CLASS_TEXT);
         EditText address = field(form, "https://…/opds", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        EditText user = field(form, "Логин (необязательно)", InputType.TYPE_CLASS_TEXT);
-        EditText password = field(form, "Пароль (необязательно)",
+        EditText user = field(form, text(R.string.main_username_optional), InputType.TYPE_CLASS_TEXT);
+        EditText password = field(form, text(R.string.main_password_optional),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Добавить OPDS").setView(form)
-                .setNegativeButton("Отмена", null).setPositiveButton("Добавить", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(text(R.string.main_add_opds_catalog)).setView(form)
+                .setNegativeButton(text(R.string.main_cancel), null).setPositiveButton(text(R.string.main_add), null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             try {
@@ -1428,21 +1485,21 @@ public final class MainActivity extends Activity {
         LinearLayout form = vertical();
         form.setPadding(dp(22), dp(7), dp(22), dp(7));
         EditText input = field(form, "magnet:?xt=…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Подключить magnet").setView(form)
-                .setNegativeButton("Отмена", null).setPositiveButton("Подключить", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(text(R.string.main_add_magnet_link)).setView(form)
+                .setNegativeButton(text(R.string.main_cancel), null).setPositiveButton(text(R.string.main_connect), null).create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             List<TorrentCollectionImport.Source> links = TorrentCollectionImport.parseMagnets(
                     input.getText().toString(), "", "");
             if (links.size() != 1) {
-                input.setError("Вставь одну magnet-ссылку.");
+                input.setError(text(R.string.main_paste_a_single_magnet_link));
                 return;
             }
             dialog.dismiss();
-            run("Подключаю источник…", task -> {
+            runIndexIntake(text(R.string.main_adding_source), task -> {
                 List<SourceRegistry.Source> added = sourceRegistry.addBundle(links, null);
                 automaticIndex.enqueue(added);
-                task.success("Источник добавлен.", () -> selectScope(null));
+                task.success(text(R.string.main_source_added), () -> selectScope(null));
             });
         });
     }
@@ -1452,15 +1509,15 @@ public final class MainActivity extends Activity {
         String[] labels = new String[target.magnets.size()];
         for (int i = 0; i < labels.length; i++) {
             List<TorrentCollectionImport.Source> parsed = TorrentCollectionImport.parseMagnets(target.magnets.get(i), "", "");
-            labels[i] = parsed.isEmpty() ? "Раздача " + (i + 1) : parsed.get(0).title;
+            labels[i] = parsed.isEmpty() ? text(R.string.main_torrent) + (i + 1) : parsed.get(0).title;
         }
-        new AlertDialog.Builder(this).setTitle("Дополнения magnet").setItems(labels, (dialog, choice) ->
+        new AlertDialog.Builder(this).setTitle(text(R.string.main_additional_magnet_links)).setItems(labels, (dialog, choice) ->
                 resolveMagnet(target, target.magnets.get(choice), labels[choice]))
-                .setNegativeButton("Отмена", null).show();
+                .setNegativeButton(text(R.string.main_cancel), null).show();
     }
 
     private void resolveMagnet(SourceRegistry.Source target, String magnet, String title) {
-        run("Получаю список файлов от пиров…", task -> {
+        runIndexIntake(text(R.string.main_fetching_the_file_list_from_peers), task -> {
             File staging = newOperationDirectory();
             try {
                 File result = new File(staging, "magnet.torrent");
@@ -1468,11 +1525,11 @@ public final class MainActivity extends Activity {
                 List<TorrentCollectionImport.Source> found = TorrentCollectionImport.discover(result,
                         title + ".torrent", torrentFolder());
                 if (found.isEmpty() || found.get(0).meta == null) {
-                    throw new IOException("Не удалось прочитать полученные метаданные.");
+                    throw new IOException(text(R.string.main_could_not_read_the_torrent_metadata));
                 }
                 SourceRegistry.Source connected = sourceRegistry.addResolved(target, magnet, found.get(0).reference);
                 automaticIndex.retry(connected);
-                task.success("Файлы раздачи получены.", null);
+                task.success(text(R.string.main_torrent_file_list_received), null);
             } finally {
                 deleteTree(staging);
             }
@@ -1490,8 +1547,8 @@ public final class MainActivity extends Activity {
             if (automaticIndex.status(entry.id) != null && !automaticIndex.processing(entry.id)) waiting++;
         }
         boolean active = automaticIndex.active();
-        String text = active ? "Обновление библиотек · " + indexedSources.size() + " / " + all
-                : waiting > 0 ? "Источники с ошибками · " + waiting : "";
+        String text = active ? text(R.string.main_updating_libraries) + indexedSources.size() + " / " + all
+                : waiting > 0 ? text(R.string.main_sources_with_errors) + waiting : "";
         indexingLabel.setText(text);
         indexingLabel.setVisibility(text.isEmpty() || tab != TAB_CATALOG || auxiliaryPage != 0 ? View.GONE : View.VISIBLE);
     }
@@ -1500,28 +1557,28 @@ public final class MainActivity extends Activity {
         boolean ready = catalogSize > 0;
         boolean authorPage = ready && !authorFilter.isEmpty();
         IndexedSource scoped = indexedSource(scopeId);
-        sourceLabel.setText(authorPage ? "Книги автора: " + authorFilter
-                : !ready ? "Книги из твоих источников"
+        sourceLabel.setText(authorPage ? text(R.string.main_books_by) + authorFilter
+                : !ready ? text(R.string.main_books_from_your_sources)
                 : (scoped == null ? "" : scoped.source.name + " · ") + UiCopy.catalogCount(catalogSize));
         backToCatalog.setVisibility(authorPage ? View.VISIBLE : View.GONE);
         catalogSearchBar.setVisibility(ready ? View.VISIBLE : View.GONE);
-        search.setHint(authorPage ? "Поиск по книгам автора" : "Название, автор или серия");
+        search.setHint(authorPage ? text(R.string.main_search_this_author_s_books) : text(R.string.main_title_author_or_series));
         browseActions.setVisibility(ready ? View.VISIBLE : View.GONE);
-        currentSource.setText(scoped == null ? "Источники" : "1 источник");
-        currentSource.setContentDescription(scoped == null ? "Выбрать источники. Все библиотеки"
-                : "Выбрать источники. Сейчас: " + scoped.source.name);
-        mediaButton.setText(mediaFilter == 1 ? "Книги" : mediaFilter == 2 ? "Аудио" : "Формат");
-        mediaButton.setContentDescription("Формат: " + (mediaFilter == 1 ? "текстовые книги"
-                : mediaFilter == 2 ? "аудиокниги" : "текст и аудио"));
+        currentSource.setText(scoped == null ? text(R.string.main_sources) : text(R.string.main_1_source));
+        currentSource.setContentDescription(scoped == null ? text(R.string.main_choose_sources_all_libraries_selected)
+                : text(R.string.main_choose_sources_selected) + scoped.source.name);
+        mediaButton.setText(mediaFilter == 1 ? text(R.string.main_books) : mediaFilter == 2 ? text(R.string.main_audio) : text(R.string.main_format));
+        mediaButton.setContentDescription(text(R.string.main_format_115) + (mediaFilter == 1 ? text(R.string.main_text_books_116)
+                : mediaFilter == 2 ? text(R.string.main_audiobooks_117) : text(R.string.main_books_and_audiobooks_118)));
         randomButton.setEnabled(running == null);
         boolean ratingSort = ready && sortOrder == CatalogDb.ORDER_RATING;
         ratingsButton.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
         ratingsButton.setEnabled(running == null);
         String applied = BrowseFiltersDialog.summary(filterLanguage, filterGenre, excludedGenres, sortOrder);
-        filtersButton.setText(applied.isEmpty() ? "Фильтры" : "Фильтры •");
-        filtersButton.setContentDescription(applied.isEmpty() ? "Фильтры и сортировка"
-                : "Фильтры и сортировка. Активно: " + applied);
-        activeFilters.setText(applied.isEmpty() ? "" : "Активно: " + applied);
+        filtersButton.setText(applied.isEmpty() ? text(R.string.main_filters) : text(R.string.main_filters_119));
+        filtersButton.setContentDescription(applied.isEmpty() ? text(R.string.main_filters_and_sorting)
+                : text(R.string.main_filters_and_sorting_active) + applied);
+        activeFilters.setText(applied.isEmpty() ? "" : text(R.string.main_active) + applied);
         activeFilters.setVisibility(ready && !applied.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
@@ -1601,7 +1658,7 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException error) {
                 post(() -> {
                     filtersButton.setEnabled(true);
-                    if (running == null) showStatus("Не удалось загрузить фильтры каталога.", true, null);
+                    if (running == null) showStatus(text(R.string.main_could_not_load_catalog_filters), true, null);
                 });
             }
         });
@@ -1620,13 +1677,13 @@ public final class MainActivity extends Activity {
                 post(() -> {
                     randomButton.setEnabled(running == null);
                     if (generation != searchGeneration || running != null) return;
-                    if (hit == null) showStatus("По выбранным условиям книг нет.", false, null);
+                    if (hit == null) showStatus(text(R.string.main_no_books_match_the_selected_filters), false, null);
                     else chooseDownload(hit);
                 });
             } catch (RuntimeException error) {
                 post(() -> {
                     randomButton.setEnabled(running == null);
-                    if (running == null) showStatus("Не удалось выбрать книгу.", true, null);
+                    if (running == null) showStatus(text(R.string.main_could_not_pick_a_book), true, null);
                 });
             }
         });
@@ -1687,7 +1744,7 @@ public final class MainActivity extends Activity {
                     paging = false;
                     hasMore = false;
                     showResults();
-                    if (running == null) showStatus("Не удалось прочитать каталог.", true, null);
+                    if (running == null) showStatus(text(R.string.main_could_not_read_the_catalog), true, null);
                 });
             }
         });
@@ -1713,28 +1770,28 @@ public final class MainActivity extends Activity {
         emptyAction(emptyPrimary, "", null);
         emptyAction(emptySecondary, "", null);
         if (restoringLibrary || paging || (catalogSize > 0 && hasMore)) {
-            emptyTitle.setText(restoringLibrary ? "Открываю каталог…" : "Ищу книги…");
+            emptyTitle.setText(restoringLibrary ? text(R.string.main_opening_the_catalog) : text(R.string.main_searching_for_books));
             emptyDetail.setText("");
         } else if (catalogSize == 0) {
             boolean scanning = automaticIndex.active();
-            emptyTitle.setText(scanning ? "Готовлю каталог…" : "Подключи первую библиотеку");
-            emptyDetail.setText(scanning ? "Здесь появятся книги, когда индекс будет готов."
-                    : "Добавь ZIP, торрент, magnet-ссылку или каталог OPDS.");
-            if (!scanning) emptyAction(emptyPrimary, "Добавить источник", this::showAddSource);
-            if (!sourceRegistry.all().isEmpty()) emptyAction(emptySecondary, "Управление источниками", this::showSources);
+            emptyTitle.setText(scanning ? text(R.string.main_preparing_the_catalog_129) : text(R.string.main_add_your_first_library));
+            emptyDetail.setText(scanning ? text(R.string.main_books_will_appear_here_when_indexing_is_complete)
+                    : text(R.string.main_add_a_zip_file_torrent_file_magnet_link_or));
+            if (!scanning) emptyAction(emptyPrimary, text(R.string.main_add_a_source), this::showAddSource);
+            if (!sourceRegistry.all().isEmpty()) emptyAction(emptySecondary, text(R.string.main_manage_sources), this::showSources);
         } else {
             boolean filtered = hasCatalogFilters();
-            emptyTitle.setText("Ничего не найдено");
-            emptyDetail.setText(filtered ? "Попробуй ослабить фильтры или изменить запрос."
-                    : "Попробуй часть названия, фамилию автора или серию.");
-            if (filtered) emptyAction(emptyPrimary, "Сбросить фильтры", () -> {
+            emptyTitle.setText(text(R.string.main_no_results));
+            emptyDetail.setText(filtered ? text(R.string.main_try_using_fewer_filters_or_changing_your_search)
+                    : text(R.string.main_try_part_of_the_title_the_author_s_last));
+            if (filtered) emptyAction(emptyPrimary, text(R.string.main_reset_filters), () -> {
                 mediaFilter = 0;
                 applyBrowseFilters("", "", Collections.emptySet(), CatalogDb.ORDER_DEFAULT);
             });
             if (!query.isEmpty()) emptyAction(filtered ? emptySecondary : emptyPrimary,
-                    "Очистить запрос", () -> search.setText(""));
+                    text(R.string.main_clear_query), () -> search.setText(""));
             else if (!filtered && !authorFilter.isEmpty()) emptyAction(emptyPrimary,
-                    "Вернуться к каталогу", this::leaveAuthor);
+                    text(R.string.main_back_to_catalog), this::leaveAuthor);
         }
     }
 
@@ -1746,7 +1803,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(intent, action);
         } catch (ActivityNotFoundException error) {
-            showStatus("Android не нашёл приложение для выбора файлов.", true, null);
+            showStatus(text(R.string.main_android_could_not_find_an_app_to_pick_files), true, null);
         }
     }
 
@@ -1774,24 +1831,23 @@ public final class MainActivity extends Activity {
 
     private void importBundle(Uri input, String mergeInto) {
         if (bookCard != null) bookCard.close();
-        run("Ищу библиотеки в файле…", task -> {
+        runIndexIntake(text(R.string.main_looking_for_libraries_in_the_file), task -> {
             File staging = newOperationDirectory();
             try {
                 File bundle = new File(staging, "source");
                 copyDocument(input, bundle, TorrentCollectionImport.MAX_COLLECTION_BYTES);
                 List<TorrentCollectionImport.Source> found = TorrentCollectionImport.discover(bundle,
-                        documentName(input), torrentFolder(), count -> task.transfer("Найдено файлов источников · " + count));
+                        documentName(input), torrentFolder(), count -> task.transfer(text(R.string.main_source_files_found) + count));
                 List<SourceRegistry.Source> connected = sourceRegistry.addBundle(found, mergeInto);
                 if (connected.isEmpty()) {
-                    throw new IOException("Не найдено раздач, которые можно подключить.");
+                    throw new IOException(text(R.string.main_no_supported_sources_found));
                 }
                 int skipped = 0;
                 for (TorrentCollectionImport.Source entry : found) {
                     if (entry.issue != null) skipped++;
                 }
                 automaticIndex.enqueue(connected);
-                String note = skipped == 0 ? null : "Подключено источников · " + connected.size()
-                        + " · файлов с ошибками · " + skipped;
+                String note = skipped == 0 ? null : text(R.string.main_sources_import_result, connected.size(), skipped);
                 task.success(note, () -> {
                     if (mergeInto == null) {
                         tab = TAB_CATALOG;
@@ -1808,7 +1864,7 @@ public final class MainActivity extends Activity {
 
     private void openTorrentLibrary(SourceRegistry.Source target, Runnable after) {
         if (bookCard != null) bookCard.close();
-        run("Открываю источник…", task -> {
+        run(text(R.string.main_opening_source), task -> {
             TorrentLibrary opened = new TorrentLibrary(target, torrentFolder());
             task.success(null, () -> {
                 library = opened;
@@ -1819,69 +1875,42 @@ public final class MainActivity extends Activity {
 
     private void chooseLibraryIndex(TorrentLibrary opened) {
         library = opened;
-        run("Проверяю доступные индексы…", task -> {
+        runIndexIntake(text(R.string.main_checking_available_indexes), task -> {
             File staging = newOperationDirectory();
             try {
                 List<TorrentLibrary.Member> options = opened.indices(part ->
-                        ranges(task, part.file, part.meta, staging, "Оглавление образа", true), true);
+                        ranges(task, part.file, part.meta, staging, text(R.string.main_disk_image_contents), true), true);
                 if (options.isEmpty()) {
-                    task.success("В раздаче нет файла INPX. Его можно выбрать с телефона.", () -> pick(PICK_INDEX));
+                    task.success(text(R.string.main_there_is_no_inpx_file_in_this_torrent_you), () -> pick(PICK_INDEX));
                     return;
                 }
                 String[] names = new String[options.size()];
                 for (int i = 0; i < names.length; i++) names[i] = options.get(i).name();
-                task.success("Найдено индексов: " + options.size() + ".", () ->
-                        new AlertDialog.Builder(this).setTitle("Выбрать INPX").setItems(names, (dialog, selection) -> {
-                            run("Читаю выбранный индекс…", indexTask -> {
-                                File temp = newOperationDirectory();
-                                try {
-                                    downloadLibraryIndex(indexTask, opened, options.get(selection), temp);
-                                } finally {
-                                    deleteTree(temp);
-                                }
+                task.success(text(R.string.main_indexes_found) + options.size() + ".", () ->
+                        new AlertDialog.Builder(this).setTitle(text(R.string.main_choose_inpx)).setItems(names, (dialog, selection) -> {
+                            runIndexIntake(text(R.string.main_reading_the_selected_index), indexTask -> {
+                                automaticIndex.enqueueTorrentIndex(opened.source, options.get(selection).token());
+                                indexTask.success(text(R.string.main_index_queued), null);
                             });
-                        }).setNegativeButton("Отмена", null).show());
+                        }).setNegativeButton(text(R.string.main_cancel), null).show());
             } finally {
                 deleteTree(staging);
             }
         });
     }
 
-    private void downloadLibraryIndex(Task task, TorrentLibrary opened, TorrentLibrary.Member index, File staging)
-            throws IOException {
-        if (index.size > MAX_INDEX_BYTES) throw new IOException("Индекс слишком большой.");
-        File raw = File.createTempFile("catalog-", ".inpx", staging);
-        try (TorrentRanges data = ranges(task, index.part.file, index.part.meta, staging, "Индекс", true);
-             OutputStream output = new FileOutputStream(raw)) {
-            index.copy(data, output);
-        }
-        installIndex(task, opened, raw);
-    }
-
     private void importIndex(Uri input) {
         TorrentLibrary opened = library;
         if (opened == null) return;
-        run("Читаю каталог INPX…", task -> {
+        runIndexIntake(text(R.string.main_reading_the_inpx_catalog), task -> {
             File staging = File.createTempFile("index-", ".inpx", getCacheDir());
             try {
                 copyDocument(input, staging, MAX_INDEX_BYTES);
-                installIndex(task, opened, staging);
+                automaticIndex.enqueueLocalIndex(opened.source, staging);
+                task.success(text(R.string.main_index_queued), null);
             } finally {
                 staging.delete();
             }
-        });
-    }
-
-    private void installIndex(Task task, TorrentLibrary opened, File index) throws IOException {
-        task.update("Индексирую книги для офлайн-поиска…");
-        automaticIndex.cancel(opened.source.id);
-        String key = opened.primary.meta.key;
-        long count = database(key).replaceCatalog(key, index, opened.directBooks());
-        automaticIndex.markManual(opened.source.id);
-        CatalogStores.recordKey(this, opened.source.id, key);
-        task.success("Каталог готов · " + number(count) + " книг.", () -> {
-            resetSearch(false);
-            refreshCatalogues();
         });
     }
 
@@ -1930,7 +1959,7 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException error) {
                 post(() -> {
                     if (request == cardRequest && running == null) {
-                        showStatus(safeMessage(error, "Не удалось открыть источник книги."), true, null);
+                        showStatus(safeMessage(error, text(R.string.main_could_not_open_this_book_s_source)), true, null);
                     }
                 });
             }
@@ -1959,7 +1988,7 @@ public final class MainActivity extends Activity {
     private void chooseLibraryIndexForSource(String sourceId) {
         SourceRegistry.Source entry = sourceRegistry.find(sourceId);
         if (entry != null) openTorrentLibrary(entry, () -> chooseLibraryIndex(library));
-        else showStatus("Источник книги отключён.", true, null);
+        else showStatus(text(R.string.main_this_book_s_source_has_been_removed), true, null);
     }
 
     private Map<String, TorrentLibrary> openWorkSources(List<CatalogSearch.Hit> variants) {
@@ -2035,7 +2064,7 @@ public final class MainActivity extends Activity {
         if (!audio.isEmpty()) {
             DownloadOptions.Choice recording = audio.get(0);
             Inpx.Book preferred = recording.candidates.get(0).book;
-            audioChoice = new BookCardDialog.DownloadChoice("Аудиокнига", BookMedia.extension(preferred.file),
+            audioChoice = new BookCardDialog.DownloadChoice(text(R.string.book_audio_book), BookMedia.extension(preferred.file),
                     preferred.size, () -> download(recording, language, edition));
         }
         return new BookCardDialog.LanguageChoice(language, text, audioChoice,
@@ -2080,7 +2109,7 @@ public final class MainActivity extends Activity {
 
     private TorrentLibrary openDownloadSource(String sourceId) throws IOException {
         SourceRegistry.Source source = sourceRegistry.find(sourceId);
-        if (source == null) throw new IOException("Источник книги отключён.");
+        if (source == null) throw new IOException(text(R.string.main_this_book_s_source_has_been_removed));
         return new TorrentLibrary(source, torrentFolder());
     }
 
@@ -2089,7 +2118,7 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         List<CatalogSearch.Source> targets = searchSources();
         CatalogSearch.Query criteria = searchCriteria(sortOrder);
-        run("Ищу оценки…", task -> {
+        run(text(R.string.main_looking_up_ratings), task -> {
             Map<CatalogSearch.Source, List<Inpx.Book>> candidates = new LinkedHashMap<>();
             for (CatalogSearch.Source target : targets) {
                 TorrentRanges.checkInterrupted();
@@ -2106,7 +2135,7 @@ public final class MainActivity extends Activity {
                         if (position >= entry.getValue().size()) continue;
                         TorrentRanges.checkInterrupted();
                         Inpx.Book candidate = entry.getValue().get(position);
-                        task.update("Проверяю оценки · " + candidate.title);
+                        task.update(text(R.string.main_checking_ratings) + candidate.title);
                         CatalogSearch.Source target = entry.getKey();
                         CatalogDb.Rating rating = BookRatings.fetch(bookDetails, target.sourceKey, candidate, null);
                         target.database.saveRating(target.sourceKey, rating);
@@ -2117,8 +2146,8 @@ public final class MainActivity extends Activity {
             } finally {
                 if (done > 0) refreshRatingList();
             }
-            task.success(candidates.isEmpty() ? "Для этого списка новых книг для проверки нет."
-                    : "Проверено книг: " + done + " · с оценкой: " + found, null);
+            task.success(candidates.isEmpty() ? text(R.string.main_no_new_books_in_this_list_to_check)
+                    : text(R.string.main_ratings_checked_count, done, found), null);
         });
     }
 
@@ -2139,7 +2168,7 @@ public final class MainActivity extends Activity {
                         rating = BookRatings.fetch(bookDetails, sourceKey, book, null);
                     } catch (IOException error) {
                         if (task.cancelled) return;
-                        replyRating(task, result, previous, safeMessage(error, "Не удалось получить оценку."));
+                        replyRating(task, result, previous, safeMessage(error, text(R.string.main_could_not_retrieve_the_rating)));
                         return;
                     }
                     if (catalog.saveRating(sourceKey, rating) > 0) {
@@ -2150,7 +2179,7 @@ public final class MainActivity extends Activity {
                 }
                 replyRating(task, result, rating, null);
             } catch (RuntimeException error) {
-                replyRating(task, result, null, "Не удалось прочитать оценки.");
+                replyRating(task, result, null, text(R.string.main_could_not_read_ratings));
             } finally {
                 task.exit();
             }
@@ -2274,7 +2303,7 @@ public final class MainActivity extends Activity {
         task.timeout = () -> {
             if (annotationTask != task || task.cancelled || isDestroyed()) return;
             cancelAnnotationTask();
-            result.accept(null, "Истекло время ожидания описания.");
+            result.accept(null, text(R.string.main_timed_out_while_loading_the_description));
         };
         main.postDelayed(task.timeout, ANNOTATION_DEADLINE_MILLIS);
         annotations.execute(() -> {
@@ -2287,7 +2316,7 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception | LinkageError error) {
                 if (!task.cancelled) {
-                    String message = safeMessage(error, "Не удалось прочитать описание.");
+                    String message = safeMessage(error, text(R.string.main_could_not_read_the_description));
                     post(() -> {
                         if (!task.cancelled) result.accept(null, message);
                     });
@@ -2315,7 +2344,7 @@ public final class MainActivity extends Activity {
         TorrentLibrary opened = null;
         boolean convertible = BookMedia.convertible(book);
         if (local == null && convertible) {
-            task.update("Читаю описание…");
+            task.update(text(R.string.book_desc_reading));
             try {
                 opened = openDownloadSource(sourceId);
                 Fb2Metadata metadata = readBookMetadata(opened, book, false,
@@ -2332,7 +2361,7 @@ public final class MainActivity extends Activity {
         IOException serviceError = null;
         String isbn = bookDetails.isbn(key, book);
         if (BookRatings.blockedReason(book, isbn) == null) {
-            task.update("Ищу описание…");
+            task.update(text(R.string.book_desc_searching));
             BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
             String address = hints.fantlabUrl;
             if (address.isEmpty()) {
@@ -2353,7 +2382,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (convertible && local == null) {
-            task.update("Жду источник описания…");
+            task.update(text(R.string.book_desc_waiting));
             if (opened == null) opened = openDownloadSource(sourceId);
             Fb2Metadata metadata = readBookMetadata(opened, book, true,
                     new TorrentRanges.ReadBudget(96L * 1024 * 1024, 12_000, 6_000));
@@ -2361,12 +2390,12 @@ public final class MainActivity extends Activity {
             bookDetails.saveMetadata(key, book, metadata);
             return metadata.annotation;
         }
-        if (serviceError != null) throw new IOException("Сервис описаний пока недоступен.", serviceError);
+        if (serviceError != null) throw new IOException(text(R.string.main_the_description_service_is_temporarily_unavailable), serviceError);
         return "";
     }
 
     private static String annotationWithSource(String text, String source) {
-        return source == null || source.isEmpty() ? text : text + "\n\nИсточник: " + source;
+        return source == null || source.isEmpty() ? text : text + text(R.string.main_n_nsource) + source;
     }
 
     private Fb2Metadata readBookMetadata(TorrentLibrary opened, Inpx.Book book, boolean allowNetwork,
@@ -2418,8 +2447,8 @@ public final class MainActivity extends Activity {
                     missing = unavailable;
                 }
             }
-            if (skippedRar && !triedSupported) throw new IOException(UiCopy.RAR_DESCRIPTION);
-            throw new IOException("Описание пока недоступно из подключённых раздач.", missing);
+            if (skippedRar && !triedSupported) throw new IOException(text(R.string.book_rar_description));
+            throw new IOException(text(R.string.main_no_description_is_available_from_the_connected_torrents_yet), missing);
         } finally {
             deleteTree(staging);
         }
@@ -2427,7 +2456,7 @@ public final class MainActivity extends Activity {
 
     private List<TorrentLibrary.Member> findArchives(Task task, TorrentLibrary opened, Inpx.Book book, File staging)
             throws IOException {
-        TorrentLibrary.Ranges opener = part -> ranges(task, part.file, part.meta, staging, "Оглавление", true);
+        TorrentLibrary.Ranges opener = part -> ranges(task, part.file, part.meta, staging, text(R.string.main_contents), true);
         List<TorrentLibrary.Member> entries = opened.archives(book.archive, opener);
         if (entries.isEmpty()) {
             SourceRegistry.Source current = sourceRegistry.find(opened.source.id);
@@ -2435,7 +2464,7 @@ public final class MainActivity extends Activity {
                 entries = new TorrentLibrary(current, torrentFolder()).archives(book.archive, opener);
             }
             if (entries.isEmpty() && current != null && !current.magnets.isEmpty()) {
-                task.update("Ищу дополнение к библиотеке…");
+                task.update(text(R.string.main_looking_for_an_add_on_to_this_library));
                 SourceRegistry.Source resolved = automaticIndex.resolveForArchive(current, book.archive);
                 if (!resolved.parts.equals(current.parts)) {
                     entries = new TorrentLibrary(resolved, torrentFolder()).archives(book.archive, opener);
@@ -2444,7 +2473,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (entries.isEmpty()) {
-            throw new IOException("В подключённых раздачах этой библиотеки нет архива выбранной книги.");
+            throw new IOException(text(R.string.main_none_of_the_connected_torrents_for_this_library_contains));
         }
         return entries;
     }
@@ -2458,7 +2487,7 @@ public final class MainActivity extends Activity {
                 skippedRar = true;
                 continue;
             }
-            try (TorrentRanges data = ranges(task, archive.part.file, archive.part.meta, staging, "Книга", true)) {
+            try (TorrentRanges data = ranges(task, archive.part.file, archive.part.meta, staging, text(R.string.main_book_179), true)) {
                 extract(archive, data, filename, output);
                 return;
             } catch (SparseRar.EntryNotFoundException missing) {
@@ -2466,10 +2495,10 @@ public final class MainActivity extends Activity {
             }
         }
         if (skippedRar) {
-            throw new IOException("Среди источников есть RAR. Чтобы проверить такие архивы, нужна сборка с поддержкой RAR.",
+            throw new IOException(text(R.string.main_some_sources_contain_rar_archives_use_the_build_with),
                     notFound);
         }
-        throw new IOException("Книга не найдена ни в одном из архивов источника.", notFound);
+        throw new IOException(text(R.string.main_the_book_was_not_found_in_any_archive_from), notFound);
     }
 
     private static boolean rarArchive(TorrentLibrary.Member archive) {
@@ -2496,7 +2525,7 @@ public final class MainActivity extends Activity {
     }
 
     private void download(String sourceId, Inpx.Book book, Format format) {
-        run(BookMedia.audio(book) ? "Готовлю аудиокнигу…" : "Готовлю книгу…",
+        run(BookMedia.audio(book) ? text(R.string.main_preparing_audiobook) : text(R.string.main_preparing_book),
                 task -> {
                     TorrentLibrary source = openDownloadSource(sourceId);
                     String key = source.primary.meta.key;
@@ -2512,7 +2541,7 @@ public final class MainActivity extends Activity {
     }
 
     private void download(DownloadOptions.Choice choice, String language, SeriesOrder.CollectionEdition edition) {
-        run(edition == null ? "Готовлю загрузку…" : "Готовлю сборник…", task -> {
+        run(edition == null ? text(R.string.main_preparing_download) : text(R.string.main_preparing_collection), task -> {
             Map<String, TorrentLibrary> libraries = openWorkSources(choice.candidates);
             List<CatalogSearch.Hit> candidates = choice.candidates;
             if (candidates.size() > 1) {
@@ -2528,7 +2557,7 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < candidates.size(); i++) {
                 TorrentRanges.checkInterrupted();
                 CatalogSearch.Hit hit = candidates.get(i);
-                if (i > 0) task.update("Пробую другой источник…");
+                if (i > 0) task.update(text(R.string.main_trying_another_source));
                 task.startDownloadAttempt(i + 1 < candidates.size());
                 try {
                     TorrentLibrary opened = libraries.get(hit.sourceId);
@@ -2545,7 +2574,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if (choice.candidates.size() == 1 && failure != null) throw failure;
-            throw new IOException("Не удалось скачать этот формат на выбранном языке.", failure);
+            throw new IOException(text(R.string.main_could_not_download_this_format_in_the_selected_language), failure);
         });
     }
 
@@ -2566,7 +2595,7 @@ public final class MainActivity extends Activity {
     private void downloadBook(Task task, TorrentLibrary opened, Inpx.Book book, Format format,
                               String title, String language) throws IOException {
         if (!BookLanguages.key(book.language).equals(language)) {
-            throw new IOException("Издание относится к другому языку.");
+            throw new IOException(text(R.string.main_this_edition_is_in_a_different_language));
         }
         task.cover = new CoverIdentity(title, book.author, language);
         boolean fictionBook = BookMedia.convertible(book);
@@ -2574,7 +2603,7 @@ public final class MainActivity extends Activity {
         File staging = newOperationDirectory();
         try {
             List<TorrentLibrary.Member> files = opened.direct(book.file,
-                    part -> ranges(task, part.file, part.meta, staging, "Оглавление", true));
+                    part -> ranges(task, part.file, part.meta, staging, text(R.string.main_contents), true));
             if (!files.isEmpty()) {
                 if (!fictionBook) {
                     saveDirect(task, title, files, staging);
@@ -2582,7 +2611,7 @@ public final class MainActivity extends Activity {
                 }
                 File original = new File(staging, "book.fb2");
                 TorrentLibrary.Member direct = files.get(0);
-                try (TorrentRanges data = ranges(task, direct.part.file, direct.part.meta, staging, "Книга", true);
+                try (TorrentRanges data = ranges(task, direct.part.file, direct.part.meta, staging, text(R.string.main_book_179), true);
                      OutputStream output = new FileOutputStream(original)) {
                     direct.copy(data, convert ? new BoundedOutput(output) : output);
                 }
@@ -2619,7 +2648,7 @@ public final class MainActivity extends Activity {
         if (metadata != null) {
             String actual = BookLanguages.key(metadata.language);
             if (!language.isEmpty() && !actual.isEmpty() && !language.equals(actual)) {
-                throw new IOException("В файле указан другой язык: " + FilterLabels.language(actual) + ".");
+                throw new IOException(text(R.string.main_the_file_lists_a_different_language) + FilterLabels.language(actual) + ".");
             }
             if ("ru".equals(language) && !hasCyrillic(title) && hasCyrillic(metadata.title)) {
                 title = metadata.title;
@@ -2643,25 +2672,25 @@ public final class MainActivity extends Activity {
         if (files.size() == 1) {
             TorrentLibrary.Member single = files.get(0);
             String mime = BookMedia.mime(BookMedia.extension(single.path));
-            try (TorrentRanges data = ranges(task, single.part.file, single.part.meta, staging, "Книга", true)) {
+            try (TorrentRanges data = ranges(task, single.part.file, single.part.meta, staging, text(R.string.main_book_179), true)) {
                 saveOriginal(task, exportName(title, BookMedia.extension(single.name())), mime,
                         mime.startsWith("audio/") ? "Аудиокниги" : "", output -> single.copy(data, output));
             }
             return;
         }
         if (Build.VERSION.SDK_INT < 29) {
-            throw new IOException("Сохранение книги из нескольких файлов требует Android 10 или новее.");
+            throw new IOException(text(R.string.main_saving_books_split_across_multiple_files_requires_android_10));
         }
         TorrentLibrary.Member first = files.get(0);
         String folder = "Аудиокниги/" + filename(title);
         List<Uri> saved = new ArrayList<>();
-        try (TorrentRanges data = ranges(task, first.part.file, first.part.meta, staging, "Аудиокнига", true)) {
+        try (TorrentRanges data = ranges(task, first.part.file, first.part.meta, staging, text(R.string.book_audio_book), true)) {
             int index = 0;
             for (TorrentLibrary.Member member : files) {
                 TorrentRanges.checkInterrupted();
                 String name = safeNativeName(member.name());
                 String mime = BookMedia.mime(BookMedia.extension(member.path));
-                task.update("Часть " + (++index) + " из " + files.size() + " · " + name);
+                task.update(text(R.string.main_part_number, ++index, files.size(), name));
                 saved.add(saveToDownloads(name, mime, folder, output -> member.copy(data, output)));
             }
             TorrentRanges.checkInterrupted();
@@ -2684,7 +2713,7 @@ public final class MainActivity extends Activity {
         ShelfFiles.recordGroup(this, saved, names, mimes, title, task.cover.title, task.cover.author, task.cover.language);
         Uri uri = saved.get(0);
         String mime = BookMedia.mime(BookMedia.extension(first.path));
-        task.success("Сохранено частей: " + files.size() + " · " + title, () -> showBook(uri, mime));
+        task.success(text(R.string.main_parts_saved) + files.size() + " · " + title, () -> showBook(uri, mime));
     }
 
     private static String exportName(String title, String extension) {
@@ -2707,7 +2736,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 29) {
             Uri uri = saveToDownloads(name, mime, folder, writer);
             recordFile(uri, name, mime, task.cover);
-            task.success("Сохранено · " + name, () -> showBook(uri, mime));
+            task.success(text(R.string.main_saved) + name, () -> showBook(uri, mime));
             return;
         }
         File ready = File.createTempFile("original-", ".part", getCacheDir());
@@ -2718,15 +2747,15 @@ public final class MainActivity extends Activity {
         } finally {
             if (!success) ready.delete();
         }
-        task.success("Файл готов к сохранению.", () -> pickDestination(ready, name, Format.ORIGINAL, mime, task.cover));
+        task.success(text(R.string.main_file_ready_to_save), () -> pickDestination(ready, name, Format.ORIGINAL, mime, task.cover));
     }
 
     private void chooseLocalFormat(Uri input) {
         new AlertDialog.Builder(this)
-                .setTitle("Конвертировать локальный FB2")
-                .setItems(new String[]{"EPUB · электронная книга", "TXT · обычный текст"}, (dialog, choice) -> {
+                .setTitle(text(R.string.main_convert_a_local_fb2_file))
+                .setItems(new String[]{text(R.string.main_epub_e_book), text(R.string.main_txt_plain_text)}, (dialog, choice) -> {
                     Format format = choice == 0 ? Format.EPUB : Format.TXT;
-                    run("Читаю FB2…", task -> {
+                    run(text(R.string.main_reading_fb2), task -> {
                         File file = File.createTempFile("local-", ".fb2", getCacheDir());
                         try {
                             copyDocument(input, file, MAX_FB2_BYTES);
@@ -2736,7 +2765,7 @@ public final class MainActivity extends Activity {
                         }
                     });
                 })
-                .setNegativeButton("Отмена", null)
+                .setNegativeButton(text(R.string.main_cancel), null)
                 .show();
     }
 
@@ -2748,7 +2777,7 @@ public final class MainActivity extends Activity {
                 (piece, received, size, peers) -> {
                     TorrentRanges.checkInterrupted();
                     task.checkDownloadProgress(meta.key, piece, received);
-                    if (task.previewProgress == null) task.transfer(label + " · загрузка…");
+                    if (task.previewProgress == null) task.transfer(label + text(R.string.main_downloading));
                 }, allowNetwork);
     }
 
@@ -2758,7 +2787,7 @@ public final class MainActivity extends Activity {
 
     private void saveBook(Task task, File original, String title, Format format, String embeddedTitle) throws IOException {
         TorrentRanges.checkInterrupted();
-        task.update(format == Format.FB2 ? "Сохраняю FB2…" : "Конвертирую в " + format.name() + "…");
+        task.update(format == Format.FB2 ? text(R.string.main_saving_fb2) : text(R.string.main_converting_to) + format.name() + "…");
         File converted = File.createTempFile("export-", "." + format.extension, getCacheDir());
         boolean retain = false;
         try {
@@ -2772,10 +2801,10 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 29) {
                 Uri uri = saveToDownloads(name, format.mime, "", output -> copy(converted, output));
                 recordFile(uri, title, format.mime, task.cover);
-                task.success("Сохранено в «Загрузки / Книготор» · " + name, () -> showBook(uri, format.mime));
+                task.success(text(R.string.main_saved_to_downloads) + name, () -> showBook(uri, format.mime));
             } else {
                 retain = true;
-                task.success("Книга готова к сохранению.", () -> pickDestination(converted, name, format, format.mime, task.cover));
+                task.success(text(R.string.main_book_ready_to_save), () -> pickDestination(converted, name, format, format.mime, task.cover));
             }
         } finally {
             if (!retain) converted.delete();
@@ -2791,18 +2820,18 @@ public final class MainActivity extends Activity {
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
         Uri uri = getContentResolver().insert(collection, values);
-        if (uri == null) throw new IOException("Не удалось создать файл в «Загрузках».");
+        if (uri == null) throw new IOException(text(R.string.main_could_not_create_a_file_in_downloads));
         boolean saved = false;
         try {
             try (OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
-                if (output == null) throw new IOException("Не удалось открыть файл для записи.");
+                if (output == null) throw new IOException(text(R.string.main_could_not_open_the_file_for_writing));
                 writer.write(output);
             }
             TorrentRanges.checkInterrupted();
             ContentValues finish = new ContentValues();
             finish.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (getContentResolver().update(uri, finish, null, null) != 1) {
-                throw new IOException("Android не подтвердил сохранение книги.");
+                throw new IOException(text(R.string.main_android_did_not_confirm_that_the_book_was_saved));
             }
             saved = true;
             return uri;
@@ -2843,7 +2872,7 @@ public final class MainActivity extends Activity {
             startActivityForResult(intent, SAVE_DOCUMENT);
         } catch (ActivityNotFoundException error) {
             discardPending();
-            showStatus("Android не нашёл приложение для сохранения файлов.", true, null);
+            showStatus(text(R.string.main_android_could_not_find_an_app_to_save_files), true, null);
         }
     }
 
@@ -2867,11 +2896,11 @@ public final class MainActivity extends Activity {
         pendingFormat = null;
         pendingMime = null;
         pendingCover = null;
-        run("Сохраняю книгу…", task -> {
+        run(text(R.string.main_saving_book), task -> {
             boolean saved = false;
             try {
                 try (OutputStream output = getContentResolver().openOutputStream(target, "w")) {
-                    if (output == null) throw new IOException("Не удалось открыть файл для записи.");
+                    if (output == null) throw new IOException(text(R.string.main_could_not_open_the_file_for_writing));
                     try (InputStream input = new FileInputStream(file)) {
                         copy(input, output, Long.MAX_VALUE);
                     }
@@ -2888,7 +2917,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if (shelf) recordFile(target, name, mime, cover);
-            task.success("Сохранено · " + name, () -> showBook(target, mime));
+            task.success(text(R.string.main_saved) + name, () -> showBook(target, mime));
         });
     }
 
@@ -2904,7 +2933,7 @@ public final class MainActivity extends Activity {
     private void showBook(Uri uri, String mime) {
         lastBook = uri;
         lastMime = mime;
-        fillStatusAction("Открыть", this::openLastBook);
+        fillStatusAction(text(R.string.main_open_214), this::openLastBook);
     }
 
     private void openLastBook() {
@@ -2917,7 +2946,7 @@ public final class MainActivity extends Activity {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException error) {
-            showStatus("Android не смог открыть файл. Проверь наличие читалки или плеера.", true, null);
+            showStatus(text(R.string.main_android_could_not_open_this_file_check_that_a), true, null);
         }
     }
 
@@ -2932,7 +2961,7 @@ public final class MainActivity extends Activity {
     private void copyDocument(Uri from, File to, long maximum) throws IOException {
         try (InputStream input = getContentResolver().openInputStream(from);
              OutputStream output = new FileOutputStream(to)) {
-            if (input == null) throw new IOException("Не удалось открыть выбранный файл.");
+            if (input == null) throw new IOException(text(R.string.main_could_not_open_the_selected_file));
             copy(input, output, maximum);
         }
     }
@@ -2950,7 +2979,7 @@ public final class MainActivity extends Activity {
         while ((transferred = input.read(buffer)) != -1) {
             TorrentRanges.checkInterrupted();
             total += transferred;
-            if (total > maximum) throw new IOException("Файл превышает допустимый размер.");
+            if (total > maximum) throw new IOException(text(R.string.main_the_file_exceeds_the_size_limit));
             output.write(buffer, 0, transferred);
         }
     }
@@ -2959,8 +2988,17 @@ public final class MainActivity extends Activity {
         void run(Task task) throws Exception;
     }
 
+    private void runIndexIntake(String initial, Work work) {
+        run(initial, true, work);
+    }
+
     private void run(String initial, Work work) {
+        run(initial, false, work);
+    }
+
+    private void run(String initial, boolean indexIntake, Work work) {
         if (running != null || isDestroyed()) return;
+        if (indexIntake) automaticIndex.beginIntake();
         cancelAnnotationTask();
         Task task = new Task(null);
         running = task;
@@ -2968,7 +3006,7 @@ public final class MainActivity extends Activity {
         addSourceButton.setEnabled(false);
         randomButton.setEnabled(false);
         ratingsButton.setEnabled(false);
-        showStatus(initial, false, "Отмена");
+        showStatus(initial, false, text(R.string.main_cancel));
         operations.execute(() -> {
             task.enter();
             try {
@@ -2977,16 +3015,18 @@ public final class MainActivity extends Activity {
                 post(() -> finish(task, task.message, false, task.after));
             } catch (Exception | LinkageError error) {
                 if (task.cancelled || error instanceof InterruptedIOException) {
-                    post(() -> finish(task, "Операция отменена.", false, null));
+                    post(() -> finish(task, text(R.string.main_operation_canceled), false, null));
                 } else {
-                    String safe = safeMessage(error, "Не удалось завершить операцию.");
+                    String safe = safeMessage(error, text(R.string.main_could_not_complete_the_operation));
                     Log.e("KnigoTorrent", error.getClass().getSimpleName() + ": " + safe);
                     post(() -> finish(task, safe, true, null));
                 }
             } finally {
                 task.exit();
+                if (indexIntake) automaticIndex.endIntake();
             }
         });
+        if (indexIntake) IndexingService.requestNotifications(this);
     }
 
     private void finish(Task task, String text, boolean error, Runnable action) {
@@ -3013,12 +3053,12 @@ public final class MainActivity extends Activity {
             fillStatusAction(cancel, () -> {
                 if (running != null) {
                     running.cancel();
-                    statusLabel.setText("Отменяю…");
+                    statusLabel.setText(text(R.string.main_canceling));
                     statusActions.removeAllViews();
                 }
             });
         } else {
-            fillStatusAction("Закрыть", () -> statusPanel.setVisibility(View.GONE));
+            fillStatusAction(text(R.string.main_close), () -> statusPanel.setVisibility(View.GONE));
         }
     }
 
@@ -3035,9 +3075,8 @@ public final class MainActivity extends Activity {
     }
 
     private static String safeMessage(Throwable error, String fallback) {
-        String message = error.getLocalizedMessage();
-        if (message == null || message.trim().isEmpty()) return fallback;
-        return message.replaceAll("(?i)(?:https?|udp)://\\S+", "[адрес трекера]");
+        String message = UiErrors.describe(error.getLocalizedMessage(), fallback);
+        return message.replaceAll("(?i)(?:https?|udp)://\\S+", text(R.string.main_tracker_address));
     }
 
     private final class Task {
@@ -3052,7 +3091,7 @@ public final class MainActivity extends Activity {
         private long transferPiece = -1;
         private int transferReceived;
         private long transferLastData;
-        String message = "Готово.";
+        String message = text(R.string.main_done);
         Runnable after;
 
         Task(Consumer<String> previewProgress) {
@@ -3103,7 +3142,7 @@ public final class MainActivity extends Activity {
                 transferReceived = received;
                 transferLastData = elapsed;
             }
-            if (elapsed - transferLastData >= 25_000) throw new IOException("Источник пока не передаёт данные.");
+            if (elapsed - transferLastData >= 25_000) throw new IOException(text(R.string.main_the_source_is_not_sending_data_yet));
         }
 
         void update(String text) {
@@ -3126,7 +3165,7 @@ public final class MainActivity extends Activity {
 
     private static void makeDirectory(File directory) throws IOException {
         if (!directory.isDirectory() && !directory.mkdirs()) {
-            throw new IOException("Не удалось подготовить папку приложения.");
+            throw new IOException(text(R.string.main_could_not_prepare_the_app_folder));
         }
     }
 
@@ -3141,13 +3180,13 @@ public final class MainActivity extends Activity {
     private static String filename(String title) {
         String cleaned = title.replaceAll("[\\x00-\\x1f\\\\/:*?\"<>|]", " ").trim()
                 .replaceFirst("(?i)\\.fb2$", "").replaceAll("^\\.+|[. ]+$", "");
-        if (cleaned.isEmpty()) return "Книга";
+        if (cleaned.isEmpty()) return text(R.string.main_book_179);
         return cleaned.codePointCount(0, cleaned.length()) > 75
                 ? cleaned.substring(0, cleaned.offsetByCodePoints(0, 75)) : cleaned;
     }
 
     private static String number(long value) {
-        return NumberFormat.getIntegerInstance(new Locale("ru")).format(value);
+        return NumberFormat.getIntegerInstance(UiLanguage.locale()).format(value);
     }
 
     private LinearLayout vertical() {
@@ -3195,7 +3234,7 @@ public final class MainActivity extends Activity {
     private EditText searchInput() {
         EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setHint("Название, автор или серия");
+        input.setHint(text(R.string.main_title_author_or_series));
         input.setTextColor(appearance.ink);
         input.setHintTextColor(appearance.muted);
         input.setTextSize(16);
@@ -3368,7 +3407,7 @@ public final class MainActivity extends Activity {
                         rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                         rowViews.cover.setImageBitmap(bitmap);
                     });
-            String authorSeries = BookMedia.audio(book) ? "Аудио" : "";
+            String authorSeries = BookMedia.audio(book) ? text(R.string.main_audio) : "";
             if (!book.author.isEmpty()) {
                 if (!authorSeries.isEmpty()) authorSeries += " · ";
                 authorSeries += book.author;
@@ -3384,7 +3423,7 @@ public final class MainActivity extends Activity {
             }
             if (hit != null && hit.workIsCollection) {
                 if (!authorSeries.isEmpty()) authorSeries += " · ";
-                authorSeries += "Сборник";
+                authorSeries += text(R.string.main_collection);
             }
             boolean rated = rating != null && rating.score != null;
             rowViews.score.setVisibility(rated ? View.VISIBLE : View.GONE);
@@ -3422,7 +3461,7 @@ public final class MainActivity extends Activity {
         private void advance(int size) throws IOException {
             TorrentRanges.checkInterrupted();
             count += size;
-            if (count > MAX_FB2_BYTES) throw new IOException("Книга превышает допустимый размер.");
+            if (count > MAX_FB2_BYTES) throw new IOException(text(R.string.main_the_book_exceeds_the_size_limit));
         }
 
         @Override public void write(int value) throws IOException {

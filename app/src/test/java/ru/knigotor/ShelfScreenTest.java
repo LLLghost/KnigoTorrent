@@ -27,6 +27,7 @@ import static org.junit.Assert.assertTrue;
 public class ShelfScreenTest {
     @Test public void searchRowFocusesEditorAndDisappearsWhenLastEntryIsForgotten() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        UiLanguage.setPreference(activity, UiLanguage.RUSSIAN);
         activity.getSharedPreferences("downloads-v2", Activity.MODE_PRIVATE).edit().clear().commit();
         Uri book = Uri.parse("content://synthetic.shelf/book");
         ShelfFiles.record(activity, book, "Пробная книга.epub", "application/epub+zip");
@@ -53,6 +54,34 @@ public class ShelfScreenTest {
         assertNull(firstEditor(parent));
         assertNotNull(findText(parent, "Здесь будут скачанные книги"));
         shelf.close();
+    }
+
+    @Test public void englishShelfLabelsDoNotTranslateDownloadedFileNameOrCachePalette() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        activity.getSharedPreferences("downloads-v2", Activity.MODE_PRIVATE).edit().clear().commit();
+        Uri book = Uri.parse("content://synthetic.shelf/translated-label");
+        ShelfFiles.record(activity, book, "Пробная книга.epub", "application/epub+zip");
+        ShelfFiles.Item item = ShelfFiles.items(activity).get(0);
+        ShelfFiles.Item unnamed = new ShelfFiles.Item(book, "", "", "", "", "", "", "", 0);
+
+        UiLanguage.setPreference(activity, UiLanguage.RUSSIAN);
+        assertEquals("Хвойная", Appearance.paletteName(0));
+        assertEquals("Книга", unnamed.displayName());
+
+        UiLanguage.setPreference(activity, UiLanguage.ENGLISH);
+        LinearLayout parent = new LinearLayout(activity);
+        parent.setOrientation(LinearLayout.VERTICAL);
+        activity.setContentView(parent);
+        ShelfScreen shelf = new ShelfScreen(activity, Appearance.resolve(activity), (uri, mime) -> {}, () -> {});
+        try {
+            shelf.render(parent);
+            assertEquals("Search shelf", firstEditor(parent).getHint());
+            assertEquals("Пробная книга.epub", item.displayName());
+            assertEquals("Book", unnamed.displayName());
+            assertEquals("Pine", Appearance.paletteName(0));
+        } finally {
+            shelf.close();
+        }
     }
 
     private static EditText firstEditor(View view) {

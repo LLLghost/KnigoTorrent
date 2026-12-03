@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="index_service_channel">Catalog indexing</string>
+    <string name="index_service_channel_description">Progress while preparing book catalogs</string>
+    <string name="index_service_title">Booktor is indexing catalogs</string>
+    <string name="index_service_preparing">Preparing catalogs…</string>
+    <string name="index_service_pause">Pause indexing</string>
+</resources>

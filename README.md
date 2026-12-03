@@ -10,6 +10,10 @@ Booktor is an Android app for browsing book catalogs and downloading individual 
 2. Open **Catalog (Каталог)**, tap **Add a source (Добавить источник)** or **+**, and select a ZIP file, torrent file, magnet link, or OPDS catalog.
 3. Find a book and open its details. Choose **Download book**, **Choose an edition**, or **Download collection**, then select the language, edition, or format as prompted. Downloaded books appear on the **Shelf (Полка)**.
 
+The interface follows Android's primary language by default: Russian for Russian, English otherwise. Choose **Settings → App language** to override it. This does not change book titles or the languages of editions.
+
+Indexing runs in the background while the app is minimized. Allow notifications when prompted to see indexing progress. Android can still limit background work; if indexing is interrupted, reopen Booktor to resume the saved queue.
+
 [User guide (Russian)](USAGE.md) · [Changelog (Russian)](CHANGELOG.md) · [Contributing (Russian)](CONTRIBUTING.md)
 
 ## Requirements and limitations

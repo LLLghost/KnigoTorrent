@@ -4,14 +4,15 @@ import java.text.NumberFormat;
 import java.util.Locale;
 
 final class UiCopy {
-    static final String RAR_DESCRIPTION = "Описание из RAR доступно только в сборке с поддержкой RAR.";
     private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
 
     private UiCopy() {}
 
     static String catalogCount(long count) {
-        return NumberFormat.getIntegerInstance(RUSSIAN).format(count) + " "
-                + plural(count, "запись", "записи", "записей");
+        String number = NumberFormat.getIntegerInstance(UiLanguage.locale()).format(count);
+        // Keep the final two digits for plural rules if the SQLite count exceeds int.
+        int quantity = count <= Integer.MAX_VALUE ? (int) count : 100 + (int) (count % 100);
+        return UiLanguage.quantity(R.plurals.main_catalog_entries, quantity, number);
     }
 
     static String searchKey(String value) {
@@ -27,11 +28,4 @@ final class UiCopy {
         return true;
     }
 
-    private static String plural(long value, String one, String few, String many) {
-        long tens = value % 100;
-        long ones = value % 10;
-        if (tens >= 11 && tens <= 14) return many;
-        if (ones == 1) return one;
-        return ones >= 2 && ones <= 4 ? few : many;
-    }
 }

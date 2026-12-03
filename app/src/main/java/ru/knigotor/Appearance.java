@@ -37,7 +37,13 @@ final class Appearance {
     final int heroLine;
     final int rating;
 
-    static final String[] PALETTES = {"Хвойная", "Лиловая", "Янтарная"};
+    private static final int[] PALETTE_NAMES = {R.string.appearance_pine, R.string.appearance_lilac,
+            R.string.appearance_amber};
+    static final int PALETTE_COUNT = PALETTE_NAMES.length;
+
+    static String paletteName(int palette) {
+        return UiLanguage.text(PALETTE_NAMES[palette >= 0 && palette < PALETTE_COUNT ? palette : 0]);
+    }
 
     private Appearance(Context context, boolean dark, int palette) {
         this.dark = dark;
@@ -116,11 +122,11 @@ final class Appearance {
 
     static int palette(Context context) {
         int saved = preferences(context).getInt("palette", 0);
-        return saved >= 0 && saved < PALETTES.length ? saved : 0;
+        return saved >= 0 && saved < PALETTE_COUNT ? saved : 0;
     }
 
     static void setPalette(Context context, int value) {
-        if (value < 0 || value >= PALETTES.length) throw new IllegalArgumentException("Неизвестная палитра.");
+        if (value < 0 || value >= PALETTE_COUNT) throw new IllegalArgumentException(UiLanguage.text(R.string.appearance_unknown_palette));
         preferences(context).edit().putInt("palette", value).apply();
     }
 

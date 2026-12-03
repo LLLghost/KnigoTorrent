@@ -1,5 +1,7 @@
 package ru.knigotor;
 
+import static ru.knigotor.UiLanguage.text;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -54,7 +56,6 @@ final class BookCardDialog {
     private static final Pattern COLLECTION_NOTE = Pattern.compile(
             "(?iu)\\s*(?:\\[сборник(?:\\s[^\\]]*)?\\]|\\(сборник(?:\\s[^)]*)?\\))\\s*$");
     private static final Pattern SERIES_NOTE = Pattern.compile("(?iu)\\s*\\[[a-zа-яё]\\]\\s*$");
-    private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
 
     interface SeriesLookup {
         void load(Book book, Consumer<SeriesOrder.Result> onResult);
@@ -154,7 +155,7 @@ final class BookCardDialog {
         }
 
         String label() {
-            return choice.name() + " · сборник «" + title + "»";
+            return text(R.string.book_collection_label, choice.name(), title);
         }
     }
 
@@ -260,14 +261,14 @@ final class BookCardDialog {
         List<DownloadChoice> text = new ArrayList<>();
         DownloadChoice audio = null;
         if (BookMedia.audio(book)) {
-            audio = new DownloadChoice("Аудиокнига", format, book.size,
+            audio = new DownloadChoice(text(R.string.book_audio_book), format, book.size,
                     () -> download.accept(book, MainActivity.Format.ORIGINAL));
         } else if (BookMedia.convertible(book)) {
             text.add(new DownloadChoice("EPUB", "epub", 0, () -> download.accept(book, MainActivity.Format.EPUB)));
             text.add(new DownloadChoice("FB2", "fb2", book.size, () -> download.accept(book, MainActivity.Format.FB2)));
             text.add(new DownloadChoice("TXT", "txt", 0, () -> download.accept(book, MainActivity.Format.TXT)));
         } else {
-            text.add(new DownloadChoice(format.isEmpty() ? "Исходный файл" : format.toUpperCase(Locale.ROOT),
+            text.add(new DownloadChoice(format.isEmpty() ? text(R.string.book_original_file) : format.toUpperCase(Locale.ROOT),
                     format, book.size, () -> download.accept(book, MainActivity.Format.ORIGINAL)));
         }
         return new WorkChoices(book.title, Collections.singletonList(new LanguageChoice(
@@ -340,7 +341,7 @@ final class BookCardDialog {
             } else if (active instanceof BookSeriesScreen && ((BookSeriesScreen) active).anchor == route) {
                 BookSeriesScreen series = (BookSeriesScreen) active;
                 if (result == null) {
-                    series.setMessage("Не удалось загрузить серию.");
+                    series.setMessage(text(R.string.book_error_series_load));
                 } else {
                     series.render();
                     series.restoreScroll();
@@ -449,7 +450,7 @@ final class BookCardDialog {
             super(route);
             bookRoute = route;
             book = route.book;
-            page.addView(toolbar("Книга"));
+            page.addView(toolbar(text(R.string.book_book)));
 
             scroll = new ScrollView(activity);
             scroll.setFillViewport(false);
@@ -478,7 +479,7 @@ final class BookCardDialog {
                 TextView authors = label(String.join(", ", book.authors), 14, appearance.heroInk, true);
                 authors.setMinHeight(dp(48));
                 authors.setGravity(Gravity.CENTER_VERTICAL);
-                authors.setContentDescription("Книги автора " + String.join(", ", book.authors));
+                authors.setContentDescription(text(R.string.book_author_books_a11y, String.join(", ", book.authors)));
                 action(authors, 10, this::chooseAuthor);
                 identity.addView(authors, new LinearLayout.LayoutParams(-1, -2));
             }
@@ -491,7 +492,7 @@ final class BookCardDialog {
             ratingButton.setMinimumHeight(dp(48));
             ratingButton.setPadding(dp(12), dp(5), dp(12), dp(5));
             ratingButton.setGravity(Gravity.CENTER_VERTICAL);
-            ratingScore = label("Проверяю оценку…", 14, appearance.accent, true);
+            ratingScore = label(text(R.string.book_rating_checking), 14, appearance.accent, true);
             ratingScore.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             ratingSource = label("", 12, appearance.muted, false);
             ratingSource.setVisibility(View.GONE);
@@ -526,7 +527,7 @@ final class BookCardDialog {
             LinearLayout actions = row();
             actions.setGravity(Gravity.CENTER_VERTICAL);
             actions.addView(downloadButton, new LinearLayout.LayoutParams(0, -2, 1));
-            otherFormats = label("Форматы", 14, appearance.accent, true);
+            otherFormats = label(text(R.string.book_formats), 14, appearance.accent, true);
             otherFormats.setGravity(Gravity.CENTER);
             otherFormats.setMinHeight(dp(48));
             otherFormats.setPadding(dp(12), 0, dp(7), 0);
@@ -541,7 +542,7 @@ final class BookCardDialog {
             LinearLayout facts = column();
             facts.setPadding(dp(12), dp(3), dp(12), dp(3));
             facts.setBackground(shape(appearance.card, 16, appearance.surfaceOutline));
-            languages = fact(facts, "Язык издания", "", 0);
+            languages = fact(facts, text(R.string.book_edition_language), "", 0);
             View languageCell = (View) languages.getParent();
             languageCell.setForeground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
                     shape(Color.WHITE, 14, 0)));
@@ -550,11 +551,11 @@ final class BookCardDialog {
                 else chooseEdition();
             });
             divider(facts);
-            formats = fact(facts, "Форматы", "", 0);
+            formats = fact(facts, text(R.string.book_formats), "", 0);
             String genre = primaryGenre(book.genre);
             if (!"—".equals(genre)) {
                 divider(facts);
-                fact(facts, "Жанр", genre, 0);
+                fact(facts, text(R.string.book_genre), genre, 0);
             }
             add(body, facts, 7);
 
@@ -568,7 +569,7 @@ final class BookCardDialog {
             seriesLine.setMinimumHeight(dp(62));
             seriesLine.setPadding(dp(2), dp(10), dp(5), dp(10));
             LinearLayout seriesCopy = column();
-            seriesPosition = label("Серия", 13, appearance.muted, false);
+            seriesPosition = label(text(R.string.book_series), 13, appearance.muted, false);
             seriesTitle = label("", 16, appearance.ink, true);
             next = label("", 13, appearance.accent, false);
             next.setVisibility(View.GONE);
@@ -588,7 +589,7 @@ final class BookCardDialog {
             disclosure.setGravity(Gravity.CENTER_VERTICAL);
             disclosure.setMinimumHeight(dp(52));
             disclosure.setPadding(dp(2), dp(6), dp(5), dp(6));
-            disclosure.addView(label("Описание", 16, appearance.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
+            disclosure.addView(label(text(R.string.book_description), 16, appearance.ink, true), new LinearLayout.LayoutParams(0, -2, 1));
             annotationArrow = symbol(R.drawable.ic_ui_next, appearance.ink);
             disclosure.addView(annotationArrow);
             action(disclosure, 8, () -> toggleDescription(disclosure));
@@ -643,9 +644,9 @@ final class BookCardDialog {
             titleView.setText(bookRoute.title());
             LanguageChoice selected = bookRoute.loadingChoices ? null : bookRoute.language();
             List<String> metadata = new ArrayList<>();
-            if (bookRoute.collection()) metadata.add("Сборник");
+            if (bookRoute.collection()) metadata.add(text(R.string.book_collection));
             if (selected != null && selected.audio != null) {
-                metadata.add(selected.text.isEmpty() ? "Аудиокнига" : "Текст и аудио");
+                metadata.add(selected.text.isEmpty() ? text(R.string.book_audio_book) : text(R.string.book_text_and_audio));
             }
             media.setText(String.join(" · ", metadata));
             media.setVisibility(metadata.isEmpty() ? View.GONE : View.VISIBLE);
@@ -654,29 +655,29 @@ final class BookCardDialog {
             boolean downloadable = selected != null && selected.downloadable();
             boolean hasLanguages = !bookRoute.choices.languages.isEmpty() && !bookRoute.loadingChoices;
             boolean hasCollections = !bookRoute.choices.collections.isEmpty() && !bookRoute.loadingChoices;
-            String downloadLabel = bookRoute.collection() ? "Скачать сборник"
-                    : hasCollections ? "Выбрать издание" : "Скачать книгу";
-            String buttonLabel = saved ? "Открыть книгу" : downloadLabel;
+            String downloadLabel = bookRoute.collection() ? text(R.string.book_download_collection)
+                    : hasCollections ? text(R.string.book_choose_edition) : text(R.string.book_download_book);
+            String buttonLabel = saved ? text(R.string.book_open_book) : downloadLabel;
             String buttonDescription = downloadLabel;
             if (saved) {
-                buttonLabel = bookRoute.collection() ? "Открыть сборник" : "Открыть книгу";
-                buttonDescription = bookRoute.collection() ? "Открыть сохранённый сборник" : "Открыть сохранённую книгу";
+                buttonLabel = bookRoute.collection() ? text(R.string.book_open_collection) : text(R.string.book_open_book);
+                buttonDescription = bookRoute.collection() ? text(R.string.book_open_saved_collection) : text(R.string.book_open_saved_book);
             }
             if (bookRoute.loadingChoices) {
-                buttonLabel = "Загружаю варианты…";
+                buttonLabel = text(R.string.book_loading_editions);
                 buttonDescription = buttonLabel;
             } else if (selected != null && (saved || !hasCollections)) {
                 buttonDescription += ", " + selected.name();
             }
             boolean canProceed = hasCollections || (hasLanguages && (selected == null || saved || downloadable));
             if (!canProceed && !bookRoute.loadingChoices) {
-                buttonLabel = "Нет файла для скачивания";
+                buttonLabel = text(R.string.book_no_download);
                 buttonDescription = buttonLabel;
             }
-            String hint = bookRoute.loadingChoices ? "" : saved ? "Файл уже на полке"
-                    : hasCollections ? "Можно выбрать книгу или сборник"
+            String hint = bookRoute.loadingChoices ? "" : saved ? text(R.string.book_already_on_shelf)
+                    : hasCollections ? text(R.string.book_choose_book_or_collection)
                     : selected != null && downloadable ? selected.name() + " · " + downloadFormats(selected)
-                    : canProceed ? "Сначала выбери язык, затем формат" : "";
+                    : canProceed ? text(R.string.book_choose_language_then_format) : "";
             downloadHint.setText(hint);
             downloadHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
             downloadButton.setText(buttonLabel);
@@ -686,8 +687,8 @@ final class BookCardDialog {
             otherFormats.setVisibility(saved && (downloadable || hasCollections) ? View.VISIBLE : View.GONE);
             updateLanguageFact(selected);
             if (selected != null) formats.setText(downloadFormats(selected));
-            else if (hasCollections) formats.setText("Выбери издание");
-            else formats.setText(hasLanguages ? "Выбери язык" : "—");
+            else if (hasCollections) formats.setText(text(R.string.book_pick_edition));
+            else formats.setText(hasLanguages ? text(R.string.book_pick_language) : "—");
             updateCollections();
         }
 
@@ -701,7 +702,7 @@ final class BookCardDialog {
                     names.add(choice.name() + (choice == selected && choices.size() > 1 ? " ✓" : ""));
                 }
                 for (CollectionChoice collection : bookRoute.choices.collections) {
-                    names.add(collection.choice.name() + " (в сборнике)");
+                    names.add(text(R.string.book_in_collection, collection.choice.name()));
                 }
             }
             String label = names.isEmpty() ? "—" : String.join(" · ", names);
@@ -709,7 +710,7 @@ final class BookCardDialog {
             View cell = (View) languages.getParent();
             cell.setClickable(selectable);
             cell.setFocusable(selectable);
-            String action = bookRoute.choices.collections.isEmpty() ? "Выбрать язык" : "Выбрать издание";
+            String action = bookRoute.choices.collections.isEmpty() ? text(R.string.book_choose_language) : text(R.string.book_choose_edition);
             cell.setContentDescription(selectable ? action + ". " + label : null);
         }
 
@@ -718,14 +719,14 @@ final class BookCardDialog {
             if (bookRoute.loadingChoices) return;
             if (!bookRoute.choices.collectionContents.isEmpty()) {
                 divider(collections);
-                addCollectionHeading("Содержание сборника");
+                addCollectionHeading(text(R.string.book_collection_contents));
                 TextView contents = label(bookRoute.choices.collectionContents, 14, appearance.muted, false);
                 contents.setPadding(dp(2), dp(5), dp(5), dp(12));
                 collections.addView(contents, new LinearLayout.LayoutParams(-1, -2));
             }
             if (bookRoute.choices.collections.isEmpty()) return;
             divider(collections);
-            addCollectionHeading("В сборниках");
+            addCollectionHeading(text(R.string.book_available_in_collections));
             for (CollectionChoice edition : bookRoute.choices.collections) {
                 LinearLayout line = row();
                 line.setGravity(Gravity.CENTER_VERTICAL);
@@ -755,7 +756,7 @@ final class BookCardDialog {
             for (DownloadChoice choice : selected.text) available.add(choice.displayFormat());
             if (selected.audio != null) {
                 String audio = selected.audio.extension;
-                available.add(audio.isEmpty() ? "Аудио" : audio.toUpperCase(Locale.ROOT));
+                available.add(audio.isEmpty() ? text(R.string.book_audio) : audio.toUpperCase(Locale.ROOT));
             }
             available.remove("");
             return available.isEmpty() ? "—" : String.join(" · ", available);
@@ -783,9 +784,9 @@ final class BookCardDialog {
                 return;
             }
             String[] authors = book.authors.toArray(new String[0]);
-            showChild(new AlertDialog.Builder(activity).setTitle("Книги автора")
+            showChild(new AlertDialog.Builder(activity).setTitle(text(R.string.book_author_books))
                     .setItems(authors, (picker, choice) -> openAuthor(authors[choice]))
-                    .setNegativeButton("Отмена", null).create());
+                    .setNegativeButton(text(R.string.book_cancel), null).create());
         }
 
         private void openAuthor(String author) {
@@ -801,14 +802,14 @@ final class BookCardDialog {
             for (int index = 0; index < choices.size(); index++) {
                 names[index] = choices.get(index).name();
             }
-            showChild(new AlertDialog.Builder(activity).setTitle("Язык скачивания")
+            showChild(new AlertDialog.Builder(activity).setTitle(text(R.string.book_download_language))
                     .setSingleChoiceItems(names, choices.indexOf(bookRoute.language()), (picker, index) -> {
                         picker.dismiss();
                         if (active != this) return;
                         bookRoute.selectedLanguage = choices.get(index).language;
                         updateChoiceLabels();
                         if (afterSelection != null) afterSelection.run();
-                    }).setNegativeButton("Отмена", null).create());
+                    }).setNegativeButton(text(R.string.book_cancel), null).create());
         }
 
         private void download() {
@@ -830,11 +831,11 @@ final class BookCardDialog {
             List<LanguageChoice> languages = bookRoute.choices.languages;
             List<CollectionChoice> editions = bookRoute.choices.collections;
             List<String> labels = new ArrayList<>(languages.size() + editions.size());
-            for (LanguageChoice language : languages) labels.add(language.name() + " · отдельная книга");
+            for (LanguageChoice language : languages) labels.add(text(R.string.book_standalone_edition, language.name()));
             for (CollectionChoice edition : editions) {
                 labels.add(edition.contents.isEmpty() ? edition.label() : edition.label() + "\n" + edition.contents);
             }
-            showChild(new AlertDialog.Builder(activity).setTitle("Издание для скачивания")
+            showChild(new AlertDialog.Builder(activity).setTitle(text(R.string.book_edition_to_download))
                     .setItems(labels.toArray(new String[0]), (picker, index) -> {
                         if (active != this) return;
                         if (index >= languages.size()) {
@@ -846,7 +847,7 @@ final class BookCardDialog {
                             updateChoiceLabels();
                             showFormats(language, null);
                         }
-                    }).setNegativeButton("Отмена", null).create());
+                    }).setNegativeButton(text(R.string.book_cancel), null).create());
         }
 
         private void showFormats(LanguageChoice selected, CollectionChoice edition) {
@@ -875,9 +876,9 @@ final class BookCardDialog {
 
             LinearLayout heading = row();
             heading.setGravity(Gravity.CENTER_VERTICAL);
-            heading.addView(headline(collection ? "Скачать сборник" : "Скачать", 25, appearance.ink),
+            heading.addView(headline(collection ? text(R.string.book_download_collection) : text(R.string.book_download), 25, appearance.ink),
                     new LinearLayout.LayoutParams(0, -2, 1));
-            heading.addView(icon(R.drawable.ic_ui_close, "Закрыть", sheet::dismiss, true),
+            heading.addView(icon(R.drawable.ic_ui_close, text(R.string.book_close), sheet::dismiss, true),
                     new LinearLayout.LayoutParams(dp(48), dp(48)));
             add(panel, heading, 8);
 
@@ -891,8 +892,9 @@ final class BookCardDialog {
             if (multiple) {
                 selectedLanguage.setMinHeight(dp(48));
                 boolean hasCollections = !bookRoute.choices.collections.isEmpty();
-                selectedLanguage.setContentDescription("Язык скачивания. " + selected.name()
-                        + (hasCollections ? ". Изменить издание" : ". Изменить язык"));
+                selectedLanguage.setContentDescription(text(hasCollections
+                        ? R.string.book_a11y_download_change_edition : R.string.book_a11y_download_change_language,
+                        selected.name()));
                 action(selectedLanguage, 8, () -> {
                     if (hasCollections) chooseEdition();
                     else chooseLanguage(() -> showFormats(bookRoute.language(), null));
@@ -900,11 +902,11 @@ final class BookCardDialog {
             }
             add(fileList, selectedLanguage, 4);
             if (collection) {
-                add(fileList, label("Скачивается весь сборник", 13, appearance.muted, false), 2);
+                add(fileList, label(text(R.string.book_download_entire_collection), 13, appearance.muted, false), 2);
                 String contents = edition == null ? bookRoute.choices.collectionContents : edition.contents;
                 if (!contents.isEmpty()) add(fileList, label(contents, 13, appearance.muted, false), 4);
                 if (edition != null && selected.openSaved != null) {
-                    TextView open = label("Открыть сохранённый сборник", 15, appearance.accent, true);
+                    TextView open = label(text(R.string.book_open_saved_collection), 15, appearance.accent, true);
                     open.setGravity(Gravity.CENTER_VERTICAL);
                     open.setMinHeight(dp(48));
                     action(open, 8, () -> {
@@ -914,8 +916,8 @@ final class BookCardDialog {
                     add(fileList, open, 9);
                 }
             }
-            if (!text.isEmpty()) addChoiceGroup(fileList, "Текст", text);
-            if (selected.audio != null) addChoiceGroup(fileList, "Аудио", Collections.singletonList(selected.audio));
+            if (!text.isEmpty()) addChoiceGroup(fileList, text(R.string.book_text), text);
+            if (selected.audio != null) addChoiceGroup(fileList, text(R.string.book_audio), Collections.singletonList(selected.audio));
             content.addView(fileList, new ScrollView.LayoutParams(-1, -2));
             add(panel, content, 6);
 
@@ -977,8 +979,8 @@ final class BookCardDialog {
             if (result != null && result.current != null) {
                 position = result.current.kind == SeriesOrder.Kind.BOOK ? result.current.position : null;
             }
-            seriesPosition.setText(position == null ? "Серия" : "Серия · книга " + displayNumber(position));
-            String value = result == null || result.next == null ? "" : "Далее · " + result.next.title;
+            seriesPosition.setText(position == null ? text(R.string.book_series) : text(R.string.book_series_position, displayNumber(position)));
+            String value = result == null || result.next == null ? "" : text(R.string.book_series_next, result.next.title);
             next.setText(value);
             next.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
         }
@@ -993,7 +995,7 @@ final class BookCardDialog {
 
         private void openDescriptionState(View toggle) {
             boolean open = bookRoute.descriptionOpen;
-            toggle.setContentDescription(open ? "Описание, развёрнуто" : "Описание, свёрнуто");
+            toggle.setContentDescription(open ? text(R.string.book_description_expanded) : text(R.string.book_description_collapsed));
             annotationArrow.setRotation(open ? 90 : 0);
             annotationRow.setVisibility(open ? View.VISIBLE : View.GONE);
         }
@@ -1003,24 +1005,20 @@ final class BookCardDialog {
             int generation = ++annotationGeneration;
             annotationText.setTextIsSelectable(false);
             annotationText.setTextColor(appearance.muted);
-            annotationText.setText("Ищу описание…");
+            annotationText.setText(text(R.string.book_desc_searching));
             annotationAction.setVisibility(View.VISIBLE);
-            annotationAction.setText("Отменить");
+            annotationAction.setText(text(R.string.book_cancel_loading));
             action(annotationAction, 8, () -> {
                 stopAnnotation();
-                showAnnotation("Загрузка описания отменена.");
+                showAnnotation(text(R.string.book_description_cancelled));
             });
             cancelAnnotation = annotationLookup.load(book, phase -> {
                 if (active != this || generation != annotationGeneration || phase == null) return;
-                switch (phase) {
-                    case "Ищу описание…":
-                    case "Загружаю описание…":
-                    case "Читаю описание…":
-                    case "Жду источник описания…":
-                        annotationText.setText(phase);
-                        break;
-                    default:
-                        break;
+                if (phase.equals(text(R.string.book_desc_searching))
+                        || phase.equals(text(R.string.book_desc_downloading))
+                        || phase.equals(text(R.string.book_desc_reading))
+                        || phase.equals(text(R.string.book_desc_waiting))) {
+                    annotationText.setText(phase);
                 }
             }, (value, error) -> {
                 if (active != this || generation != annotationGeneration) return;
@@ -1040,14 +1038,14 @@ final class BookCardDialog {
             boolean retry = value == null;
             annotationText.setTextIsSelectable(present);
             annotationText.setTextColor(present ? appearance.ink : appearance.muted);
-            boolean cancelled = "Загрузка описания отменена.".equals(error);
-            String empty = !retry ? "Описание не найдено."
-                    : cancelled ? "Загрузка описания отменена."
-                    : UiCopy.RAR_DESCRIPTION.equals(error) ? UiCopy.RAR_DESCRIPTION : "Не удалось получить описание.";
+            boolean cancelled = text(R.string.book_description_cancelled).equals(error);
+            String empty = !retry ? text(R.string.book_description_not_found)
+                    : cancelled ? text(R.string.book_description_cancelled)
+                    : text(R.string.book_rar_description).equals(error) ? text(R.string.book_rar_description) : text(R.string.book_description_error);
             annotationText.setText(present ? value : empty);
             annotationAction.setVisibility(retry ? View.VISIBLE : View.GONE);
             if (retry) {
-                annotationAction.setText("Повторить");
+                annotationAction.setText(text(R.string.book_retry));
                 action(annotationAction, 8, this::loadAnnotation);
             }
         }
@@ -1062,7 +1060,7 @@ final class BookCardDialog {
             if (ratingLoading) return;
             ratingLoading = true;
             int request = ++ratingGeneration;
-            String progress = fetch ? "Ищу оценку…" : "Проверяю оценку…";
+            String progress = fetch ? text(R.string.book_rating_searching) : text(R.string.book_rating_checking);
             ratingButton.setEnabled(false);
             ratingButton.setContentDescription(progress);
             ratingScore.setText(progress);
@@ -1121,20 +1119,20 @@ final class BookCardDialog {
                         && bookRoute.annotation == null;
                 boolean retry = true;
                 if (error != null) {
-                    name = "Оценка недоступна";
+                    name = text(R.string.book_rating_unavailable);
                 } else if (value == null && !bookRoute.ratingCheckedOnline) {
-                    name = "Найти оценку";
+                    name = text(R.string.book_find_rating);
                     retry = false;
                 } else if (value != null && "edition".equals(value.provider)) {
-                    name = clarify ? "Уточнить издание" : "Оценка издания не найдена";
+                    name = clarify ? text(R.string.book_identify_edition) : text(R.string.book_edition_rating_not_found);
                     if (clarify) {
-                        caption = "Нужны данные из описания.";
+                        caption = text(R.string.book_description_required);
                         retry = false;
                     }
                 } else if (value != null && "collection".equals(value.provider)) {
-                    name = "Оценка сборника не найдена";
+                    name = text(R.string.book_collection_rating_not_found);
                 } else {
-                    name = "Оценка не найдена";
+                    name = text(R.string.book_rating_not_found);
                 }
                 ratingScore.setText(name);
                 ratingButton.setOnClickListener(view -> {
@@ -1142,9 +1140,9 @@ final class BookCardDialog {
                     else if (!bookRoute.descriptionOpen) toggleDescription(annotationToggle);
                     else if (cancelAnnotation == null) loadAnnotation();
                 });
-                if (retry) ratingSource.setText("Повторить");
+                if (retry) ratingSource.setText(text(R.string.book_retry));
                 ratingSource.setVisibility(retry ? View.VISIBLE : View.GONE);
-                ratingButton.setContentDescription(retry ? name + ". Повторить поиск" : name);
+                ratingButton.setContentDescription(retry ? text(R.string.book_rating_retry_a11y, name) : name);
             }
             ratingError.setText(caption);
             ratingError.setVisibility(caption == null ? View.GONE : View.VISIBLE);
@@ -1176,10 +1174,10 @@ final class BookCardDialog {
             super(route);
             seriesRoute = route;
             anchor = route.anchor;
-            LinearLayout toolbar = toolbar("Серия");
+            LinearLayout toolbar = toolbar(text(R.string.book_series));
             menuButton = label("⋮", 23, appearance.accent, true);
             menuButton.setGravity(Gravity.CENTER);
-            menuButton.setContentDescription("Действия с серией");
+            menuButton.setContentDescription(text(R.string.book_series_actions));
             action(menuButton, 15, this::showActions);
             toolbar.addView(menuButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
             page.addView(toolbar);
@@ -1230,7 +1228,7 @@ final class BookCardDialog {
         @Override void start() {
             if (anchor.series != null) render();
             else {
-                setMessage("Загружаю серию…");
+                setMessage(text(R.string.book_loading_series));
                 lookupSeries(anchor, false);
             }
             restoreScroll();
@@ -1255,7 +1253,7 @@ final class BookCardDialog {
         }
 
         private void refresh() {
-            if (anchor.series == null) setMessage("Загружаю серию…");
+            if (anchor.series == null) setMessage(text(R.string.book_loading_series));
             lookupSeries(anchor, true);
         }
 
@@ -1264,16 +1262,15 @@ final class BookCardDialog {
             int count = result.numbered.size() + result.unnumbered.size();
             title.setText(seriesTitle(anchor.book, result));
             String author = anchor.book.author;
-            String countLabel = NumberFormat.getIntegerInstance(RUSSIAN).format(count) + " "
-                    + plural(count, "книга", "книги", "книг");
+            String countLabel = UiLanguage.quantity(R.plurals.book_series_count, count, formatCount(count));
             subtitle.setText(author.isEmpty() ? countLabel : author + " · " + countLabel);
             SeriesOrder.Group current = result.current;
             boolean currentBook = current != null && current.kind == SeriesOrder.Kind.BOOK;
             menuButton.setVisibility(currentBook || needsMetadata ? View.VISIBLE : View.GONE);
             if (count == 0) {
-                setMessage("Книги серии не найдены.");
+                setMessage(text(R.string.book_no_series_books));
             } else if (currentBook && current.ambiguousEdition && current.position == null) {
-                setMessage("Номер этого издания не подтверждён.");
+                setMessage(text(R.string.book_edition_position_unconfirmed));
             } else setMessage(null);
             adapter.show(result);
             renderStack(result);
@@ -1328,11 +1325,11 @@ final class BookCardDialog {
             });
             SeriesOrder.Group group = anchor.series == null ? null : anchor.series.current;
             if (group != null && group.kind == SeriesOrder.Kind.BOOK) {
-                menu.getMenu().add(0, 1, 0, "Указать номер текущей книги");
-                if (group.editions.size() > 1) menu.getMenu().add(0, 2, 1, "Издания");
+                menu.getMenu().add(0, 1, 0, text(R.string.book_set_book_number));
+                if (group.editions.size() > 1) menu.getMenu().add(0, 2, 1, text(R.string.book_editions));
             }
-            if (needsMetadata) menu.getMenu().add(0, 3, 2, "Обновить порядок из индекса");
-            if (anchor.series == null) menu.getMenu().add(0, 4, 3, "Повторить загрузку");
+            if (needsMetadata) menu.getMenu().add(0, 3, 2, text(R.string.book_update_order));
+            if (anchor.series == null) menu.getMenu().add(0, 4, 3, text(R.string.book_retry_loading));
             menu.setOnMenuItemClickListener(item -> {
                 if (active != this) return false;
                 switch (item.getItemId()) {
@@ -1351,23 +1348,23 @@ final class BookCardDialog {
             input.setSingleLine(true);
             input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
             input.setTextColor(appearance.ink);
-            input.setHint("Например, 2 или 2,5");
+            input.setHint(text(R.string.book_book_number_example));
             BigDecimal current = anchor.series == null || anchor.series.current == null
                     ? anchor.book.seriesPosition : anchor.series.current.position;
-            if (current != null) input.setText(current.stripTrailingZeros().toPlainString());
+            if (current != null) input.setText(displayNumber(current));
             input.setSelectAllOnFocus(true);
             LinearLayout body = column();
             body.setPadding(dp(22), 0, dp(22), dp(4));
             body.addView(input, new LinearLayout.LayoutParams(-1, -2));
             AlertDialog editor = new AlertDialog.Builder(activity)
-                    .setTitle("Номер текущей книги").setView(body)
-                    .setNeutralButton("Сбросить", (window, which) -> saveNumber(null))
-                    .setNegativeButton("Отмена", null).setPositiveButton("Сохранить", null).create();
+                    .setTitle(text(R.string.book_book_number)).setView(body)
+                    .setNeutralButton(text(R.string.book_reset), (window, which) -> saveNumber(null))
+                    .setNegativeButton(text(R.string.book_cancel), null).setPositiveButton(text(R.string.book_save), null).create();
             showChild(editor);
             editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                 BigDecimal number = BookDetailsStore.parseNumber(input.getText().toString());
                 if (number == null) {
-                    input.setError("Введи число больше нуля.");
+                    input.setError(text(R.string.book_number_positive));
                     return;
                 }
                 editor.dismiss();
@@ -1379,7 +1376,7 @@ final class BookCardDialog {
             numberEditor.save(anchor.book, number, confirmed -> {
                 if (active != this) return;
                 if (confirmed) refresh();
-                else Toast.makeText(activity, "Не удалось сохранить номер книги.", Toast.LENGTH_SHORT).show();
+                else Toast.makeText(activity, text(R.string.book_number_save_error), Toast.LENGTH_SHORT).show();
             });
         }
 
@@ -1391,12 +1388,12 @@ final class BookCardDialog {
                 String details = edition.size > 0 ? sizeLabel(edition.size) : "";
                 String info = (format + (format.isEmpty() || details.isEmpty() ? "" : " · ") + details).trim();
                 titles[index] = edition.title + (info.isEmpty() ? "" : "\n" + info)
-                        + (anchor.book.sameBook(edition) ? " · текущее издание" : "");
+                        + (anchor.book.sameBook(edition) ? " · " + text(R.string.book_current_edition) : "");
             }
             showChild(new AlertDialog.Builder(activity).setTitle(group.title)
                     .setItems(titles, (picker, index) -> {
                         if (active == this) follow(anchor, group.editions.get(index));
-                    }).setNegativeButton("Отмена", null).create());
+                    }).setNegativeButton(text(R.string.book_cancel), null).create());
         }
 
         private final class SeriesAdapter extends BaseAdapter {
@@ -1405,7 +1402,7 @@ final class BookCardDialog {
             void show(SeriesOrder.Result result) {
                 rows.clear();
                 addGroup(result.numbered, null);
-                addGroup(result.unnumbered, "Порядок не указан");
+                addGroup(result.unnumbered, text(R.string.book_order_unspecified));
                 notifyDataSetChanged();
             }
 
@@ -1463,7 +1460,7 @@ final class BookCardDialog {
                     LinearLayout copy = column();
                     TextView title = label("", 16, appearance.ink, true);
                     TextView author = label("", 13, appearance.muted, false);
-                    TextView current = label("Текущая книга", 12, appearance.accent, true);
+                    TextView current = label(text(R.string.book_current_book), 12, appearance.accent, true);
                     copy.addView(title);
                     add(copy, author, 3);
                     add(copy, current, 2);
@@ -1485,16 +1482,16 @@ final class BookCardDialog {
                 cell.number.setText(position);
                 cell.number.setVisibility(position.isEmpty() ? View.GONE : View.VISIBLE);
                 cell.title.setText(cleanTitle(group.title));
-                String note = BookMedia.audio(book) ? "Аудиокнига" : "";
+                String note = BookMedia.audio(book) ? text(R.string.book_audio_book) : "";
                 String caption = book.author + (book.author.isEmpty() || note.isEmpty() ? "" : " · ") + note;
                 cell.author.setText(caption);
                 cell.author.setVisibility(caption.isEmpty() ? View.GONE : View.VISIBLE);
                 cell.current.setVisibility(current ? View.VISIBLE : View.GONE);
                 cell.body.setBackground(current ? shape(appearance.soft, 15, 0) : null);
                 cell.line.setVisibility(current ? View.INVISIBLE : View.VISIBLE);
-                holder.setContentDescription((position.isEmpty() ? "" : "Книга " + position + ", ")
+                holder.setContentDescription((position.isEmpty() ? "" : text(R.string.book_series_book_position, position) + ", ")
                         + group.title + (caption.isEmpty() ? "" : ", " + caption)
-                        + (current ? ", текущая книга" : ""));
+                        + (current ? ", " + text(R.string.book_series_current_accessibility) : ""));
                 cell.cancel();
                 cell.cover.setImageDrawable(null);
                 int token = ++cell.generation;
@@ -1574,7 +1571,7 @@ final class BookCardDialog {
                 if (!title.isEmpty()) return title;
             }
         }
-        return "Книги серии";
+        return text(R.string.book_series_books);
     }
 
     private static String cleanSeries(String title) {
@@ -1583,26 +1580,26 @@ final class BookCardDialog {
 
     private static String formatName(String label) {
         String value = label.trim();
-        if (value.regionMatches(true, 0, "Скачать ", 0, 8)) value = value.substring(8).trim();
         int note = value.indexOf('·');
         return note < 0 ? value : value.substring(0, note).trim();
     }
 
     private static String primaryGenre(String codes) {
         for (String genre : codes.split(":")) {
-            String label = FilterLabels.genre(genre);
-            if (!"Жанр не указан".equals(label)) return label;
+            String code = genre.trim();
+            if (!code.isEmpty() && !"unknown".equalsIgnoreCase(code)) return FilterLabels.genre(code);
         }
         return "—";
     }
 
     private static String displayNumber(BigDecimal number) {
-        return number.stripTrailingZeros().toPlainString().replace('.', ',');
+        String value = number.stripTrailingZeros().toPlainString();
+        return value.replace('.', java.text.DecimalFormatSymbols.getInstance(UiLanguage.locale()).getDecimalSeparator());
     }
 
     private static String sizeLabel(long bytes) {
-        if (bytes < 1024L * 1024) return Math.max(1, (bytes + 512) / 1024) + " КиБ";
-        return String.format(RUSSIAN, "%.1f МиБ", bytes / 1048576.0);
+        if (bytes < 1024L * 1024) return text(R.string.book_size_kib, formatCount(Math.max(1, (bytes + 512) / 1024)));
+        return text(R.string.book_size_mib, bytes / 1048576.0);
     }
 
     private static boolean isOpenLibrary(CatalogDb.Rating rating) {
@@ -1610,25 +1607,22 @@ final class BookCardDialog {
     }
 
     private static String provider(CatalogDb.Rating rating) {
-        return isOpenLibrary(rating) ? "Open Library" : "ФантЛаб";
+        return isOpenLibrary(rating) ? "Open Library" : text(R.string.book_fantlab);
     }
 
     private static String ratingScore(CatalogDb.Rating rating, boolean openLibrary) {
-        return String.format(RUSSIAN, "%.2f/%s", openLibrary ? rating.score / 2 : rating.score,
+        return String.format(UiLanguage.locale(), "%.2f/%s", openLibrary ? rating.score / 2 : rating.score,
                 openLibrary ? "5" : "10");
     }
 
     private static String voteCount(long count) {
-        return NumberFormat.getIntegerInstance(RUSSIAN).format(count) + " "
-                + plural(count, "оценка", "оценки", "оценок");
+        // Android accepts an int for plural selection. Preserve the final two digits for large counts.
+        int quantity = count > Integer.MAX_VALUE ? (int) (100 + count % 100) : (int) count;
+        return UiLanguage.quantity(R.plurals.book_vote_count, quantity, formatCount(count));
     }
 
-    private static String plural(long count, String one, String few, String many) {
-        long lastTwo = count % 100;
-        long last = count % 10;
-        if (lastTwo >= 11 && lastTwo <= 14) return many;
-        if (last == 1) return one;
-        return last >= 2 && last <= 4 ? few : many;
+    private static String formatCount(long count) {
+        return NumberFormat.getIntegerInstance(UiLanguage.locale()).format(count);
     }
 
     static String ratingLabel(CatalogDb.Rating rating) {
@@ -1644,7 +1638,7 @@ final class BookCardDialog {
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException error) {
-            Toast.makeText(activity, "Приложение для открытия ссылки не найдено.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, text(R.string.book_no_link_app), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1653,7 +1647,7 @@ final class BookCardDialog {
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setMinimumHeight(dp(60));
         toolbar.setPadding(dp(12), dp(4), dp(14), dp(4));
-        toolbar.addView(icon(R.drawable.ic_ui_back, "Назад", this::back, false),
+        toolbar.addView(icon(R.drawable.ic_ui_back, text(R.string.book_back), this::back, false),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView label = title.isEmpty() ? label("", 14, appearance.ink, false)
                 : headline(title, 25, appearance.ink);

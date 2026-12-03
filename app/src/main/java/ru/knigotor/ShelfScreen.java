@@ -42,7 +42,7 @@ import java.util.function.BiConsumer;
 /** Local downloads gallery. Artwork is read from the existing cover cache only. */
 final class ShelfScreen {
     private static final int BATCH_SIZE = 36;
-    private static final String[] FILTERS = {"Все", "Текст", "Аудио"};
+    private static final int[] FILTERS = {R.string.shelf_all, R.string.shelf_text, R.string.shelf_audio};
 
     private final Activity activity;
     private final Appearance appearance;
@@ -147,12 +147,12 @@ final class ShelfScreen {
         search.setTextSize(16);
         search.setPadding(dp(8), dp(6), dp(6), dp(6));
         search.setBackground(null);
-        search.setHint("Поиск по полке");
+        search.setHint(UiLanguage.text(R.string.shelf_search));
         search.setHintTextColor(appearance.muted);
         search.setTextColor(appearance.ink);
         search.setText(searchText);
         field.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-        ImageButton clear = actionIcon(R.drawable.ic_ui_close, "Очистить поиск по полке");
+        ImageButton clear = actionIcon(R.drawable.ic_ui_close, UiLanguage.text(R.string.shelf_search_clear));
         clear.setVisibility(searchText.isEmpty() ? View.GONE : View.VISIBLE);
         clear.setOnClickListener(v -> search.setText(""));
         field.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -208,7 +208,7 @@ final class ShelfScreen {
         for (int i = 0; i < FILTERS.length; i++) {
             int selectedFilter = i;
             boolean selected = i == filter;
-            Button chip = button(FILTERS[i]);
+            Button chip = button(UiLanguage.text(FILTERS[i]));
             chip.setTextColor(selected ? appearance.accent : appearance.ink);
             chip.setBackground(ripple(selected ? appearance.soft : appearance.background, 15,
                     selected ? 0 : appearance.surfaceOutline));
@@ -263,7 +263,7 @@ final class ShelfScreen {
             grid.addView(row, line);
         }
         if (shown < results.size()) {
-            Button more = button("Показать ещё");
+            Button more = button(UiLanguage.text(R.string.shelf_more));
             more.setBackground(ripple(appearance.card, 15, appearance.surfaceOutline));
             more.setTextColor(appearance.accent);
             more.setOnClickListener(view -> {
@@ -281,19 +281,19 @@ final class ShelfScreen {
         panel.setGravity(Gravity.CENTER);
         panel.setPadding(dp(18), dp(24), dp(18), dp(24));
         panel.setBackground(rounded(appearance.card, 20, appearance.surfaceOutline));
-        String message = allEmpty ? "Здесь будут скачанные книги"
-                : searching ? "На полке ничего не найдено"
-                : filter == 2 ? "Скачанных аудиокниг пока нет" : "Скачанных текстовых книг пока нет";
+        String message = allEmpty ? UiLanguage.text(R.string.shelf_empty)
+                : searching ? UiLanguage.text(R.string.shelf_no_results)
+                : filter == 2 ? UiLanguage.text(R.string.shelf_no_audio) : UiLanguage.text(R.string.shelf_no_text);
         TextView caption = text(message, 16, appearance.ink, true);
         caption.setGravity(Gravity.CENTER);
         panel.addView(caption);
         if (allEmpty) {
-            TextView detail = text("Найди книгу в каталоге и скачай нужный формат.", 14, appearance.muted, false);
+            TextView detail = text(UiLanguage.text(R.string.shelf_empty_detail), 14, appearance.muted, false);
             detail.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
             detailParams.topMargin = dp(7);
             panel.addView(detail, detailParams);
-            Button catalog = button("Найти книгу");
+            Button catalog = button(UiLanguage.text(R.string.shelf_find_book));
             catalog.setTextColor(appearance.buttonInk);
             catalog.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.buttonRipple),
                     rounded(appearance.accent, 22, 0), null));
@@ -311,7 +311,7 @@ final class ShelfScreen {
         tile.setForeground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
                 rounded(0xffffffff, 12, 0)));
         tile.setFocusable(true);
-        tile.setContentDescription("Открыть «" + entry.title() + "», " + entry.format());
+        tile.setContentDescription(UiLanguage.text(R.string.shelf_a11y_open, entry.title(), entry.format()));
         tile.setOnClickListener(view -> open(entry));
         tile.setOnLongClickListener(view -> {
             options(entry);
@@ -322,7 +322,7 @@ final class ShelfScreen {
                 super.onInitializeAccessibilityNodeInfo(host, info);
                 info.setClassName(Button.class.getName());
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        AccessibilityNodeInfo.ACTION_LONG_CLICK, "Действия с книгой"));
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK, UiLanguage.text(R.string.shelf_book_actions)));
             }
         });
 
@@ -354,7 +354,7 @@ final class ShelfScreen {
         LinearLayout actions = new LinearLayout(activity);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.addView(type, new LinearLayout.LayoutParams(0, -2, 1));
-        ImageButton more = actionIcon(R.drawable.ic_ui_more, "Действия: " + entry.title());
+        ImageButton more = actionIcon(R.drawable.ic_ui_more, UiLanguage.text(R.string.shelf_a11y_actions, entry.title()));
         more.setOnClickListener(view -> options(entry));
         actions.addView(more, new LinearLayout.LayoutParams(dp(48), dp(48)));
         tile.addView(actions, new LinearLayout.LayoutParams(-1, -2));
@@ -367,10 +367,10 @@ final class ShelfScreen {
             return;
         }
         String[] tracks = new String[entry.tracks.size()];
-        for (int i = 0; i < tracks.length; i++) tracks[i] = entry.tracks.get(i).name;
+        for (int i = 0; i < tracks.length; i++) tracks[i] = entry.tracks.get(i).displayName();
         new AlertDialog.Builder(activity).setTitle(entry.title())
                 .setItems(tracks, (dialog, index) -> openTrack(entry.tracks.get(index)))
-                .setNegativeButton("Закрыть", null).show();
+                .setNegativeButton(UiLanguage.text(R.string.shelf_close), null).show();
     }
 
     private void openTrack(ShelfFiles.Item item) {
@@ -393,7 +393,7 @@ final class ShelfScreen {
 
     private void options(Entry entry) {
         new AlertDialog.Builder(activity).setTitle(entry.title())
-                .setItems(new String[]{"Открыть", "Убрать с полки"}, (dialog, selected) -> {
+                .setItems(new String[]{UiLanguage.text(R.string.shelf_open), UiLanguage.text(R.string.shelf_remove)}, (dialog, selected) -> {
                     if (selected == 0) open(entry);
                     else {
                         List<Uri> uris = new ArrayList<>();
@@ -406,7 +406,7 @@ final class ShelfScreen {
                             renderGrid();
                         }
                     }
-                }).setNegativeButton("Отмена", null).show();
+                }).setNegativeButton(UiLanguage.text(R.string.shelf_cancel), null).show();
     }
 
     private void scheduleCovers() {
@@ -501,14 +501,14 @@ final class ShelfScreen {
                 String stem = first.name.substring(0, first.name.length() - extension.length() - 1).trim();
                 if (!stem.isEmpty()) return stem;
             }
-            return first.name;
+            return first.displayName();
         }
 
         String format() {
             Set<String> formats = new LinkedHashSet<>();
             for (ShelfFiles.Item track : tracks) formats.add(formatName(track));
             String label = String.join(" / ", formats);
-            return tracks.size() == 1 ? label : label + " · треков " + tracks.size();
+            return tracks.size() == 1 ? label : UiLanguage.text(R.string.shelf_tracks, label, tracks.size());
         }
     }
 
@@ -533,7 +533,7 @@ final class ShelfScreen {
             case "text/plain": return "TXT";
             case "text/html": return "HTML";
             case "application/zip": return "ZIP";
-            default: return item.audio() ? "Аудио" : "Файл";
+            default: return item.audio() ? UiLanguage.text(R.string.shelf_audio) : UiLanguage.text(R.string.shelf_file);
         }
     }
 

@@ -152,7 +152,7 @@ final class SourceRegistry {
             groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(item);
         }
         Source destination = mergeInto == null ? null : sources.get(mergeInto);
-        if (mergeInto != null && destination == null) throw new IOException("Источник уже отключён.");
+        if (mergeInto != null && destination == null) throw new IOException(UiLanguage.text(R.string.source_disconnected));
         List<Source> updated = new ArrayList<>();
         for (Map.Entry<String, List<TorrentCollectionImport.Source>> group : groups.entrySet()) {
             List<String> parts = new ArrayList<>();
@@ -195,7 +195,7 @@ final class SourceRegistry {
     synchronized Source addResolved(Source source, String originalMagnet, String metainfoKey) throws IOException {
         Map<String, Source> sources = read();
         Source current = sources.get(source.id);
-        if (current == null) throw new IOException("Источник уже отключён.");
+        if (current == null) throw new IOException(UiLanguage.text(R.string.source_disconnected));
         Source update = current.append(Collections.singletonList(metainfoKey), Collections.emptyList(),
                 Collections.emptyList(), originalMagnet);
         sources.put(update.id, update);
@@ -213,13 +213,13 @@ final class SourceRegistry {
                 throw new URISyntaxException("", "");
             }
         } catch (URISyntaxException invalid) {
-            throw new IOException("Введи полный адрес OPDS с http:// или https://.");
+            throw new IOException(UiLanguage.text(R.string.source_opds_address_required));
         }
         if ((!username.isEmpty() || !password.isEmpty()) && !"https".equalsIgnoreCase(endpoint.getScheme())) {
-            throw new IOException("Для OPDS с логином или паролем нужен адрес https://.");
+            throw new IOException(UiLanguage.text(R.string.source_opds_https_required));
         }
-        if (username.indexOf(':') >= 0) throw new IOException("Логин OPDS не должен содержать двоеточие.");
-        if (username.isEmpty() && !password.isEmpty()) throw new IOException("Укажи логин для пароля OPDS.");
+        if (username.indexOf(':') >= 0) throw new IOException(UiLanguage.text(R.string.source_opds_username_colon));
+        if (username.isEmpty() && !password.isEmpty()) throw new IOException(UiLanguage.text(R.string.source_opds_username_required));
         String url = endpoint.toASCIIString();
         String id = key("opds", url);
         Source source = new Source(id, name.trim().isEmpty() ? endpoint.getHost() : name.trim(),
@@ -234,10 +234,10 @@ final class SourceRegistry {
 
     String opdsPassword(String id) throws IOException {
         Source source = find(id);
-        if (source == null || !source.opds()) throw new IOException("Источник уже отключён.");
+        if (source == null || !source.opds()) throw new IOException(UiLanguage.text(R.string.source_disconnected));
         if (!source.url.regionMatches(true, 0, "https:", 0, 6)
                 && (!source.username.isEmpty() || !source.legacyPassword.isEmpty() || !source.encryptedPassword.isEmpty())) {
-            throw new IOException("OPDS с логином или паролем требует HTTPS. Добавь каталог заново с адресом https://.");
+            throw new IOException(UiLanguage.text(R.string.source_opds_readd_https));
         }
         source = migrateLegacyPassword(source);
         synchronized (this) {
@@ -260,16 +260,16 @@ final class SourceRegistry {
     private Source migrateLegacyPassword(Source snapshot) throws IOException {
         if (snapshot.legacyPassword.isEmpty()) return snapshot;
         String protectedPassword = passwordProtection.seal(snapshot.id, snapshot.legacyPassword);
-        if (protectedPassword.isEmpty()) throw new IOException("Не удалось защитить сохранённый пароль OPDS.");
+        if (protectedPassword.isEmpty()) throw new IOException(UiLanguage.text(R.string.source_opds_seal_failed));
         synchronized (this) {
             Map<String, Source> sources = read();
             Source current = sources.get(snapshot.id);
-            if (current == null) throw new IOException("Источник уже отключён.");
+            if (current == null) throw new IOException(UiLanguage.text(R.string.source_disconnected));
             if (!current.legacyPassword.equals(snapshot.legacyPassword)
                     || !current.username.equals(snapshot.username) || !current.url.equals(snapshot.url)) {
                 if (current.legacyPassword.isEmpty() && current.username.equals(snapshot.username)
                         && current.url.equals(snapshot.url)) return current;
-                throw new IOException("Источник изменился. Открой каталог ещё раз.");
+                throw new IOException(UiLanguage.text(R.string.source_changed));
             }
             Source migrated = current.withEncryptedPassword(protectedPassword);
             sources.put(snapshot.id, migrated);
@@ -294,7 +294,7 @@ final class SourceRegistry {
                 result.put(source.id, source);
             }
         } catch (JSONException malformed) {
-            throw new IllegalStateException("Не удалось прочитать список источников.", malformed);
+            throw new IllegalStateException(UiLanguage.text(R.string.source_read_failed), malformed);
         }
         return result;
     }
@@ -304,10 +304,10 @@ final class SourceRegistry {
         try {
             for (Source source : sources.values()) data.put(source.toJson());
         } catch (JSONException error) {
-            throw new IOException("Не удалось записать источники.", error);
+            throw new IOException(UiLanguage.text(R.string.source_write_failed), error);
         }
         if (!preferences.edit().putString("sources", data.toString()).commit()) {
-            throw new IOException("Не удалось сохранить источники.");
+            throw new IOException(UiLanguage.text(R.string.source_save_failed));
         }
         migrationNotPersisted = false;
     }
