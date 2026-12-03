@@ -157,6 +157,7 @@ public final class MagnetMetadata {
                 error.delete();
             }
             checkInterrupted();
+            session.resume();
             torrent.resume();
             try {
                 if (!alerts.ready.await(timeoutSeconds, TimeUnit.SECONDS)) {
