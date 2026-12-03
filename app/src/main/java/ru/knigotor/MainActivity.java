@@ -137,6 +137,7 @@ public final class MainActivity extends Activity {
     private AutomaticIndex automaticIndex;
     private TorrentLibrary library;
     private String nextPartSource;
+    private String pendingIndexSource;
     private BookDetailsStore bookDetails;
     private List<IndexedSource> indexedSources = Collections.emptyList();
     private String scopeId;
@@ -265,6 +266,7 @@ public final class MainActivity extends Activity {
             if (savedExclusions != null) excludedGenres = new LinkedHashSet<>(savedExclusions);
             sortOrder = state.getInt("navSortOrder", sortOrder);
             nextPartSource = state.getString("nextPartSource");
+            pendingIndexSource = state.getString("pendingIndexSource");
             scopeId = state.getString("scopeId");
             String path = state.getString("pendingFile");
             String format = state.getString("pendingFormat");
@@ -493,6 +495,7 @@ public final class MainActivity extends Activity {
         state.putStringArrayList("navExcludedGenres", new ArrayList<>(excludedGenres));
         state.putInt("navSortOrder", sortOrder);
         state.putString("nextPartSource", nextPartSource);
+        state.putString("pendingIndexSource", pendingIndexSource);
         state.putString("scopeId", scopeId);
         if (pendingFile != null && pendingFormat != null) {
             state.putString("pendingFile", pendingFile.getAbsolutePath());
@@ -1570,7 +1573,7 @@ public final class MainActivity extends Activity {
         }
         if (!target.parts.isEmpty()) {
             actions.add(text(R.string.main_import_inpx_from_this_device));
-            callbacks.add(() -> openTorrentLibrary(target, () -> pick(PICK_INDEX)));
+            callbacks.add(() -> pickLocalIndex(target.id));
             actions.add(text(R.string.main_choose_an_index_from_the_torrent));
             callbacks.add(() -> openTorrentLibrary(target, () -> chooseLibraryIndex(library)));
         }
@@ -2088,6 +2091,12 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void pickLocalIndex(String sourceId) {
+        if (running != null) return;
+        pendingIndexSource = sourceId;
+        pick(PICK_INDEX);
+    }
+
     private void pick(int action) {
         if (running != null) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2096,6 +2105,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(intent, action);
         } catch (ActivityNotFoundException error) {
+            if (action == PICK_INDEX) pendingIndexSource = null;
             showStatus(text(R.string.main_android_could_not_find_an_app_to_pick_files), true, null);
         }
     }
@@ -2105,6 +2115,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) {
             if (request == SAVE_DOCUMENT) discardPending();
+            if (request == PICK_INDEX) pendingIndexSource = null;
             return;
         }
         Uri uri = data.getData();
@@ -2115,7 +2126,11 @@ public final class MainActivity extends Activity {
                 nextPartSource = null;
                 if (destination != null) importBundle(uri, destination);
                 break;
-            case PICK_INDEX: importIndex(uri); break;
+            case PICK_INDEX:
+                String indexSource = pendingIndexSource;
+                pendingIndexSource = null;
+                importIndex(uri, indexSource);
+                break;
             case PICK_FB2: chooseLocalFormat(uri); break;
             case PICK_RATING_PACK: importRatingPack(uri); break;
             case SAVE_DOCUMENT: savePending(uri, data.getFlags()); break;
@@ -2175,7 +2190,7 @@ public final class MainActivity extends Activity {
                 List<TorrentLibrary.Member> options = opened.indices(part ->
                         ranges(task, part.file, part.meta, staging, text(R.string.main_disk_image_contents), true), true);
                 if (options.isEmpty()) {
-                    task.success(text(R.string.main_there_is_no_inpx_file_in_this_torrent_you), () -> pick(PICK_INDEX));
+                    task.success(text(R.string.main_there_is_no_inpx_file_in_this_torrent_you), () -> pickLocalIndex(opened.source.id));
                     return;
                 }
                 String[] names = new String[options.size()];
@@ -2193,14 +2208,17 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void importIndex(Uri input) {
-        TorrentLibrary opened = library;
-        if (opened == null) return;
+    private void importIndex(Uri input, String sourceId) {
+        SourceRegistry.Source source = sourceRegistry.find(sourceId);
+        if (source == null || source.parts.isEmpty()) {
+            showStatus(text(R.string.main_source_removed), true, null);
+            return;
+        }
         runIndexIntake(text(R.string.main_reading_the_inpx_catalog), task -> {
             File staging = File.createTempFile("index-", ".inpx", getCacheDir());
             try {
                 copyDocument(input, staging, MAX_INDEX_BYTES);
-                automaticIndex.enqueueLocalIndex(opened.source, staging);
+                automaticIndex.enqueueLocalIndex(source, staging);
                 task.success(text(R.string.main_index_queued), null);
             } finally {
                 staging.delete();
@@ -3245,6 +3263,7 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @android.annotation.TargetApi(29)
     private Uri saveToDownloads(String name, String mime, String folder, FileWriter writer) throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -3328,7 +3347,7 @@ public final class MainActivity extends Activity {
         try {
             getContentResolver().takePersistableUriPermission(target, flags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
             persistent = (flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0;
-        } catch (SecurityException ignored) {
+        } catch (SecurityException | IllegalArgumentException ignored) {
             persistent = false;
         }
         boolean shelf = persistent;
@@ -3358,8 +3377,9 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            if (shelf) recordFile(target, name, mime, cover);
-            task.success(text(R.string.main_saved) + name, () -> showBook(target, mime));
+            String savedName = SavedDocuments.displayName(getContentResolver(), target, name);
+            if (shelf) recordFile(target, savedName, mime, cover);
+            task.success(text(R.string.main_saved) + savedName, () -> showBook(target, mime));
         });
     }
 

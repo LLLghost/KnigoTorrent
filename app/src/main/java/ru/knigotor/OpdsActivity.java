@@ -7,7 +7,6 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -21,7 +20,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
-import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -543,7 +541,7 @@ public final class OpdsActivity extends Activity {
             Uri saved = publishDownload(name, acquisition.mime,
                     output -> download(acquisition.link, output, task, Long.MAX_VALUE));
             recordShelf(saved, title, acquisition.mime);
-            return new Export(null, saved, savedDisplayName(saved, name), title, acquisition.mime);
+            return new Export(null, saved, SavedDocuments.displayName(getContentResolver(), saved, name), title, acquisition.mime);
         }
         File prepared = File.createTempFile(TEMP_PREFIX, "." + acquisition.format, getCacheDir());
         boolean keep = false;
@@ -564,7 +562,7 @@ public final class OpdsActivity extends Activity {
                     }
                 });
                 recordShelf(saved, title, acquisition.mime);
-                return new Export(null, saved, savedDisplayName(saved, name), title, acquisition.mime);
+                return new Export(null, saved, SavedDocuments.displayName(getContentResolver(), saved, name), title, acquisition.mime);
             }
             keep = true;
             return new Export(prepared, null, name, title, acquisition.mime);
@@ -625,6 +623,7 @@ public final class OpdsActivity extends Activity {
         if (progress.size == 0) throw new LoadError(UiLanguage.text(R.string.opds_empty_download));
     }
 
+    @android.annotation.TargetApi(29)
     private Uri publishDownload(String name, String mime, Writer writer) throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -725,7 +724,7 @@ public final class OpdsActivity extends Activity {
                 checkInterrupted();
                 saved = true;
                 if (persistReadGrant(uri, granted)) recordShelf(uri, export.title, export.mime);
-                return new Export(null, uri, savedDisplayName(uri, export.name), export.title, export.mime);
+                return new Export(null, uri, SavedDocuments.displayName(getContentResolver(), uri, export.name), export.title, export.mime);
             } finally {
                 if (saved) remove(export.file);
                 else discardUnfinishedExport(export.file, uri);
@@ -743,19 +742,6 @@ public final class OpdsActivity extends Activity {
         }
     }
 
-    private String savedDisplayName(Uri uri, String fallback) {
-        // A document picker or MediaStore can rename a file (for example, to avoid a collision).
-        try (Cursor cursor = getContentResolver().query(uri,
-                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (column >= 0) return nonBlank(cursor.getString(column), fallback);
-            }
-        } catch (RuntimeException ignored) {
-            // A provider may allow writing but not expose metadata; the contents were saved anyway.
-        }
-        return fallback;
-    }
 
     private void recordShelf(Uri uri, String title, String mime) {
         try {
