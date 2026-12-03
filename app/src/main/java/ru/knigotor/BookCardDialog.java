@@ -1040,8 +1040,10 @@ final class BookCardDialog {
             boolean retry = value == null;
             annotationText.setTextIsSelectable(present);
             annotationText.setTextColor(present ? appearance.ink : appearance.muted);
-            annotationText.setText(present ? value : retry
-                    ? error == null ? "Не удалось получить описание." : error : "Описание не найдено.");
+            boolean cancelled = "Загрузка описания отменена.".equals(error);
+            String empty = !retry ? "Описание не найдено."
+                    : cancelled ? "Загрузка описания отменена." : "Не удалось получить описание.";
+            annotationText.setText(present ? value : empty);
             annotationAction.setVisibility(retry ? View.VISIBLE : View.GONE);
             if (retry) {
                 annotationAction.setText("Повторить");
@@ -1101,7 +1103,7 @@ final class BookCardDialog {
 
         private void renderRating(String error) {
             CatalogDb.Rating value = rating;
-            String caption = error;
+            String caption = null;
             ratingButton.setEnabled(true);
             ratingSource.setVisibility(View.GONE);
             if (value != null && value.score != null) {
