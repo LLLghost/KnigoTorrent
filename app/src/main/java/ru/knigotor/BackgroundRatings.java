@@ -130,7 +130,7 @@ final class BackgroundRatings {
         listeners.remove(listener);
     }
 
-    private static void scoresChanged() {
+    static void scoresChanged() {
         if (listeners.isEmpty()) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             for (Runnable listener : listeners) listener.run();

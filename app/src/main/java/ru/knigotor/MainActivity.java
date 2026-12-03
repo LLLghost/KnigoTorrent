@@ -286,6 +286,7 @@ public final class MainActivity extends Activity {
         BackgroundRatings.addListener(backgroundRatingsChanged);
         restoreLibrary();
         BackgroundRatings.reconcile(this);
+        RatingsPackJobService.schedule(this);
         pendingLaunchTorrent = state == null;
     }
 
@@ -1360,11 +1361,46 @@ public final class MainActivity extends Activity {
         OpenLibraryRatings.Snapshot installed = OpenLibraryRatings.get(this).current();
         String state = installed == null ? text(R.string.ol_no_pack)
                 : text(R.string.ol_installed, installed.date, number(installed.works));
+        LinearLayout options = vertical();
+        options.setPadding(dp(22), dp(10), dp(22), dp(6));
+        options.addView(label(text(R.string.ol_download_description), 14, appearance.ink, false));
+        addTop(options, label(state, 13, appearance.muted, false), 10);
+        Switch auto = new Switch(this);
+        auto.setText(R.string.ol_auto_wifi);
+        auto.setMinHeight(dp(54));
+        auto.setChecked(RatingsPackJobService.enabled(this));
+        auto.setOnCheckedChangeListener((button, enabled) -> RatingsPackJobService.setEnabled(this, enabled));
+        addTop(options, auto, 10);
         new AlertDialog.Builder(this).setTitle(R.string.ol_settings)
-                .setMessage(text(R.string.ol_settings_description) + "\n\n" + state)
+                .setView(options)
                 .setNegativeButton(text(R.string.main_close), null)
-                .setPositiveButton(R.string.ol_import, (dialog, which) -> pick(PICK_RATING_PACK))
+                .setNeutralButton(R.string.ol_import, (dialog, which) -> pick(PICK_RATING_PACK))
+                .setPositiveButton(R.string.ol_download, (dialog, which) -> downloadRatingPack())
                 .show();
+    }
+
+    private void downloadRatingPack() {
+        if (running != null) return;
+        if (auxiliaryPage != 0) closeAuxiliary();
+        run(text(R.string.ol_checking_update), task -> {
+            try {
+                RatingsPackDownload.Result result = RatingsPackDownload.update(this, java.net.URL::openConnection,
+                        () -> !task.cancelled, bytes -> task.transfer(text(R.string.ol_downloading_pack,
+                                java.text.NumberFormat.getNumberInstance(UiLanguage.locale())
+                                        .format(bytes / (1024.0 * 1024.0)))),
+                        count -> task.transfer(text(R.string.ol_import_progress, number(count))));
+                RatingsPackJobService.markChecked(this);
+                task.success(result.downloaded
+                        ? text(R.string.ol_done, result.snapshot.date, number(result.matched))
+                        : text(R.string.ol_pack_up_to_date, result.snapshot.date), this::scheduleOfflineRatings);
+            } catch (IOException unavailable) {
+                if (task.cancelled || Thread.currentThread().isInterrupted()) {
+                    throw new java.io.InterruptedIOException();
+                }
+                throw new IOException(text(R.string.ol_download_failed));
+            }
+        });
+        if (running != null) running.importingRatings = true;
     }
 
     private void importRatingPack(Uri uri) {

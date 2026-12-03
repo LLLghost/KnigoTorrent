@@ -1,0 +1,31 @@
+name: Publish Open Library ratings data
+
+on:
+  schedule:
+    # Open Library usually publishes the previous month's dump in the first few days.
+    - cron: '25 12 8 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: open-library-ratings-data
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'LLLghost/KnigoTorrent' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check out exporter
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build and publish a new snapshot if available
+        run: bash scripts/publish_open_library_ratings.sh

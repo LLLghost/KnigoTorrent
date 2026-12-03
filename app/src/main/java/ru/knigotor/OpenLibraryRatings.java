@@ -14,6 +14,7 @@ import java.io.BufferedReader;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.CharacterCodingException;
@@ -102,7 +103,17 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
     }
 
     // A corrupt file, interrupted transfer or SQLite failure must not replace the previous snapshot.
-    synchronized Snapshot install(InputStream input, LongConsumer progress) throws IOException {
+    Snapshot install(InputStream input, LongConsumer progress) throws IOException {
+        return install(input, progress, null, () -> true);
+    }
+
+    Snapshot installDownloaded(InputStream input, LongConsumer progress, String date,
+                               BooleanSupplier allowed) throws IOException {
+        return install(input, progress, date, allowed);
+    }
+
+    private synchronized Snapshot install(InputStream input, LongConsumer progress, String expectedDate,
+                                          BooleanSupplier allowed) throws IOException {
         if (input == null) throw invalid();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 new GZIPInputStream(input, 64 * 1024), StandardCharsets.UTF_8.newDecoder()), 64 * 1024)) {
@@ -114,6 +125,12 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
                 throw invalid();
             }
             LocalDate.parse(date);
+            if (expectedDate != null) {
+                if (!expectedDate.equals(date)) throw invalid();
+                Snapshot previous = current();
+                if (previous != null && previous.date.compareTo(date) >= 0) return previous;
+            }
+            if (!allowed.getAsBoolean()) throw new InterruptedIOException();
             SQLiteDatabase db = getWritableDatabase();
             db.beginTransactionNonExclusive();
             try (SQLiteStatement load = db.compileStatement("INSERT INTO rating VALUES (?, ?, ?)");
@@ -124,6 +141,7 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
                 String line;
                 while ((line = line(reader)) != null) {
                     TorrentRanges.checkInterrupted();
+                    if ((rows & 4095) == 0 && !allowed.getAsBoolean()) throw new InterruptedIOException();
                     characters += line.length();
                     if (++rows > MAX_ROWS || characters > MAX_CHARS) throw invalid();
                     JSONArray row = new JSONArray(line);
@@ -152,6 +170,7 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
                 }
                 if (rows == 0) throw invalid();
                 TorrentRanges.checkInterrupted();
+                if (!allowed.getAsBoolean()) throw new InterruptedIOException();
                 Snapshot snapshot = new Snapshot(date, UUID.randomUUID().toString(), rows);
                 db.execSQL("INSERT OR REPLACE INTO info VALUES (1, ?, ?, ?)",
                         new Object[]{snapshot.date, snapshot.token, snapshot.works});
