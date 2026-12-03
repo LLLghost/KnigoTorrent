@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="series_book_list">Книги серии</string>
+    <string name="series_edition_explanation">Под этим названием есть и отдельная книга, и сборник. Чтобы их различить, нужно проверить выбранный файл.</string>
+    <string name="series_edition_checking">Проверяю выбранный файл…</string>
+    <string name="series_edition_unconfirmed">В выбранном файле не удалось найти данные, подтверждающие издание. По-прежнему можно посмотреть список книг серии.</string>
+</resources>

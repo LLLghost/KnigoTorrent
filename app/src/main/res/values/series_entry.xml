@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="series_book_list">Books in the series</string>
+    <string name="series_edition_explanation">This title is used for both the standalone book and a collection. Check the selected file to tell them apart.</string>
+    <string name="series_edition_checking">Checking the selected file…</string>
+    <string name="series_edition_unconfirmed">The selected file did not provide enough bibliographic data to identify the edition. You can still browse the books in this series.</string>
+</resources>

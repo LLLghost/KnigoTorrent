@@ -2210,8 +2210,9 @@ public final class MainActivity extends Activity {
         details.execute(() -> {
             if (request != cardRequest) return;
             try {
-                List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, hit, bookDetails::isbn);
-                String hitLanguage = BookLanguages.key(hit.book.language);
+                CatalogSearch.Hit selected = seriesStart(connected, hit);
+                List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, selected, bookDetails::isbn);
+                String hitLanguage = BookLanguages.key(selected.book.language);
                 List<CatalogSearch.Hit> sameLanguage = new ArrayList<>();
                 List<CatalogSearch.Hit> fb2 = new ArrayList<>();
                 for (CatalogSearch.Hit candidate : variants) {
@@ -2221,7 +2222,7 @@ public final class MainActivity extends Activity {
                 }
                 CatalogSearch.Hit textAnchor = DownloadOptions.preferred(fb2.isEmpty() ? sameLanguage : fb2, false, null);
                 CatalogSearch.Hit anchor = textAnchor != null ? textAnchor : DownloadOptions.preferred(sameLanguage, true, null);
-                if (anchor == null) anchor = hit;
+                if (anchor == null) anchor = selected;
                 Inpx.Book anchorBook = anchor.book;
                 CatalogSearch.Source seriesSource = anchor.source;
                 String key = anchor.sourceKey;
@@ -2237,6 +2238,8 @@ public final class MainActivity extends Activity {
                             (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
                             () -> chooseLibraryIndexForSource(seriesSource.sourceId));
                     bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(seriesSource, book, callback));
+                    bookCard.setEditionLookup((book, callback) ->
+                            requestEditionEvidence(seriesSource.sourceId, key, book, callback));
                     bookCard.show(anchorBook, options);
                 });
             } catch (RuntimeException error) {
@@ -2247,6 +2250,84 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    private CatalogSearch.Hit seriesStart(List<CatalogSearch.Source> sources, CatalogSearch.Hit hit) {
+        if (!SeriesOrder.isSeriesPlaceholder(hit.book, bookDetails.isbn(hit.sourceKey, hit.book))) return hit;
+        List<String> titles = new ArrayList<>();
+        for (String title : SeriesOrder.firstBookTitles(hit.book)) {
+            String normalized = CatalogDb.normalize(title);
+            if (!normalized.isEmpty() && !titles.contains(normalized)) titles.add(normalized);
+        }
+        String language = BookLanguages.key(hit.book.language);
+        int media = BookMedia.audio(hit.book) ? 2 : 1;
+        CatalogSearch.Source bestSource = null;
+        Inpx.Book best = null;
+        BigDecimal order = null;
+        boolean verified = false;
+        for (CatalogSearch.Source source : sources) {
+            List<Inpx.Book> matches = new ArrayList<>(source.database.booksInSeries(source.sourceKey, hit.book, 120, 0));
+            for (CatalogDb.RankedRow row : source.database.collectionTitleRows(source.sourceKey, titles, media,
+                    Collections.emptySet())) matches.add(row.book);
+            for (Inpx.Book book : matches) {
+                if (!language.equals(BookLanguages.key(book.language))
+                        || BookMedia.audio(book) != BookMedia.audio(hit.book)) continue;
+                String isbn = bookDetails.isbn(source.sourceKey, book);
+                BigDecimal position = SeriesOrder.seriesStartCandidate(hit.book, book, isbn);
+                if (position == null) continue;
+                boolean identified = SeriesOrder.knownBookNumber(book, isbn) > 0;
+                if (best == null || position.compareTo(order) < 0
+                        || (position.compareTo(order) == 0 && identified && !verified)) {
+                    bestSource = source;
+                    best = book;
+                    order = position;
+                    verified = identified;
+                }
+            }
+        }
+        return best == null ? hit : CatalogSearch.hit(bestSource, best,
+                bestSource.database.rating(bestSource.sourceKey, best));
+    }
+
+    private Runnable requestEditionEvidence(String sourceId, String key, Inpx.Book book,
+                                           BiConsumer<Boolean, String> result) {
+        Task task = new Task(null);
+        task.timeout = () -> {
+            if (task.cancelled || isDestroyed()) return;
+            task.cancel();
+            result.accept(false, text(R.string.series_edition_unconfirmed));
+        };
+        main.postDelayed(task.timeout, 10_000L);
+        annotations.execute(() -> {
+            task.enter();
+            try {
+                if (!task.cancelled && !editionIdentified(key, book) && BookMedia.convertible(book)) {
+                    TorrentLibrary opened = openDownloadSource(sourceId);
+                    Fb2Metadata metadata = readBookMetadata(opened, book, true,
+                            new TorrentRanges.ReadBudget(96L * 1024 * 1024, 7_000, 3_000));
+                    TorrentRanges.checkInterrupted();
+                    bookDetails.saveMetadata(key, book, metadata);
+                }
+                boolean identified = editionIdentified(key, book);
+                post(() -> {
+                    if (!task.cancelled) result.accept(identified,
+                            identified ? null : text(R.string.series_edition_unconfirmed));
+                });
+            } catch (IOException | RuntimeException | LinkageError unavailable) {
+                post(() -> {
+                    if (!task.cancelled) result.accept(false, text(R.string.series_edition_unconfirmed));
+                });
+            } finally {
+                main.removeCallbacks(task.timeout);
+                task.exit();
+            }
+        });
+        return task::cancel;
+    }
+
+    private boolean editionIdentified(String key, Inpx.Book book) {
+        String isbn = bookDetails.isbn(key, book);
+        return SeriesOrder.knownBookNumber(book, isbn) > 0 || SeriesOrder.confirmedCollection(book, isbn) != null;
     }
 
     private void loadSeriesChoices(CatalogSearch.Source seriesSource, Inpx.Book book,
@@ -2480,7 +2561,7 @@ public final class MainActivity extends Activity {
     private boolean shouldFetchRating(String sourceKey, Inpx.Book book, CatalogDb.Rating rating) {
         if (rating == null) return true;
         if ("edition".equals(rating.provider)) {
-            return BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)) == null;
+            return !"edition".equals(BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)));
         }
         if (rating.score == null) return !"collection".equals(rating.provider);
         long age = System.currentTimeMillis() - rating.checkedAt;
@@ -2643,7 +2724,8 @@ public final class MainActivity extends Activity {
 
         IOException serviceError = null;
         String isbn = bookDetails.isbn(key, book);
-        if (BookRatings.blockedReason(book, isbn) == null) {
+        String blocked = BookRatings.blockedReason(book, isbn);
+        if (blocked == null) {
             task.update(text(R.string.book_desc_searching));
             BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
             String address = hints.fantlabUrl;
@@ -2662,6 +2744,26 @@ public final class MainActivity extends Activity {
             } catch (IOException unavailable) {
                 TorrentRanges.checkInterrupted();
                 serviceError = unavailable;
+            }
+        } else if ("edition".equals(blocked)) {
+            List<String> previewTitles = SeriesOrder.previewTitleAliases(book);
+            String previewUrl = SeriesOrder.previewFantlabWorkUrl(book);
+            if (!previewTitles.isEmpty() && !previewUrl.isEmpty()) {
+                task.update(text(R.string.book_desc_searching));
+                try {
+                    BookAnnotationProvider.Result preview = BookAnnotationProvider.lookupWorkPreview(
+                            book, previewTitles, SeriesOrder.authorAliases(book), previewUrl);
+                    TorrentRanges.checkInterrupted();
+                    if (preview != null) {
+                        String source = preview.url.startsWith("https://fantlab.ru/")
+                                ? text(R.string.annotation_preview_fantlab) : preview.source;
+                        return text(R.string.annotation_work_preview) + "\n\n"
+                                + annotationWithSource(preview.text, source);
+                    }
+                } catch (IOException unavailable) {
+                    TorrentRanges.checkInterrupted();
+                    // Work-level metadata is optional: the bounded file lookup below can still help.
+                }
             }
         }
         if (convertible && local == null) {

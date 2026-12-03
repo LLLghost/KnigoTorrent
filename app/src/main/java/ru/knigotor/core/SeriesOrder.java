@@ -448,6 +448,55 @@ public final class SeriesOrder {
         return identified.standalone == null && identified.kind != Kind.COLLECTION ? identified : null;
     }
 
+    /** Bibliographic preview only; these aliases do not identify the selected file or edition. */
+    public static List<String> previewTitleAliases(Inpx.Book book) {
+        Work work = availabilityWork(book);
+        return work == null || work.standalone == null ? Collections.emptyList()
+                : WORK_TITLES.getOrDefault(work.standalone, Collections.emptyList());
+    }
+
+    public static String previewFantlabWorkUrl(Inpx.Book book) {
+        Work work = availabilityWork(book);
+        if (work == null || work.standalone == null) return "";
+        int number = work.standalone.position.intValue();
+        return number > 0 && number <= FANTLAB_MAIN_WORKS.length
+                ? "https://fantlab.ru/work" + FANTLAB_MAIN_WORKS[number - 1] : "";
+    }
+
+    /** An index placeholder, not a known anthology or a named standalone novel. */
+    public static boolean isSeriesPlaceholder(Inpx.Book book, String isbn) {
+        Work work = availabilityWork(book);
+        String title = normalize(book.title);
+        if (work != null) {
+            if (work != WHOLE_COLLECTION || confirmedCollection(book, isbn) != null) return false;
+            return title.equals(normalize(MURDERBOT_SERIES_TITLE))
+                    || title.equals("the murderbot diaries") || title.equals("murderbot diaries");
+        }
+        return book.seriesPosition == null && !book.authors.isEmpty()
+                && !title.isEmpty() && title.equals(normalize(book.series));
+    }
+
+    public static List<String> firstBookTitles(Inpx.Book series) {
+        return availabilityWork(series) == WHOLE_COLLECTION
+                ? WORK_TITLES.getOrDefault(FIRST, Collections.emptyList()) : Collections.emptyList();
+    }
+
+    /** Positive cover number for a standalone candidate; never use the ordinal of a compilation. */
+    public static BigDecimal seriesStartCandidate(Inpx.Book anchor, Inpx.Book book, String isbn) {
+        if (isSeriesPlaceholder(book, isbn) || confirmedCollection(book, isbn) != null) return null;
+        if (availabilityWork(anchor) == WHOLE_COLLECTION) {
+            Work work = availabilityWork(book);
+            if (work == null || work.kind != Kind.BOOK) return null;
+            Work resolved = availabilityEdition(work, isbn);
+            if (resolved.kind == Kind.COLLECTION) return null;
+            // A label like “All Systems Red” is enough for navigation, not for identifying its file.
+            return resolved.standalone == null ? resolved.position : resolved.standalone.position;
+        }
+        if (book.seriesPosition == null || book.seriesPosition.signum() <= 0
+                || !normalize(book.series).equals(normalize(anchor.series))) return null;
+        return book.seriesPosition;
+    }
+
     /** Same-language aliases of an unambiguous main work, excluding same-title collections. */
     public static List<String> equivalentTitleKeys(String title, List<String> authors) {
         Work work = knownWork(title, authors);

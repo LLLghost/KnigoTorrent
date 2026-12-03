@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="annotation_work_preview">Work description. This does not identify the edition or the contents of its file.</string>
+    <string name="annotation_preview_fantlab">FantLab</string>
+</resources>

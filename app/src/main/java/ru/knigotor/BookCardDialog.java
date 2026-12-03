@@ -64,6 +64,10 @@ final class BookCardDialog {
         Runnable load(Book book, Consumer<String> progress, BiConsumer<String, String> onResult);
     }
 
+    interface EditionLookup {
+        Runnable load(Book book, BiConsumer<Boolean, String> callback);
+    }
+
     interface RatingLookup {
         Runnable load(Book book, boolean fetch, BiConsumer<CatalogDb.Rating, String> onResult);
     }
@@ -169,6 +173,7 @@ final class BookCardDialog {
         SeriesOrder.Result series;
         String annotation;
         String ratingFailure;
+        String editionFailure;
         boolean seriesLoading;
         boolean seriesRefreshPending;
         boolean ratingCheckedOnline;
@@ -230,6 +235,7 @@ final class BookCardDialog {
     private final Runnable refreshMetadata;
     private Screen active;
     private SeriesChoices seriesChoices;
+    private EditionLookup editionLookup;
 
     BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
                    AnnotationLookup annotationLookup, NumberEditor numberEditor, RatingLookup ratingLookup,
@@ -249,6 +255,10 @@ final class BookCardDialog {
 
     void setSeriesChoices(SeriesChoices choices) {
         seriesChoices = choices;
+    }
+
+    void setEditionLookup(EditionLookup lookup) {
+        editionLookup = lookup;
     }
 
     void show(Book anchor, WorkChoices choices) {
@@ -457,6 +467,10 @@ final class BookCardDialog {
         int annotationGeneration;
         boolean ratingLoading;
 
+        private boolean editionLoading;
+        private Runnable cancelEdition;
+        private int editionGeneration;
+
         Card(BookRoute route) {
             super(route);
             bookRoute = route;
@@ -642,6 +656,10 @@ final class BookCardDialog {
             bookRoute.scrollY = scroll.getScrollY();
             stopAnnotation();
             stopRating();
+            editionGeneration++;
+            if (cancelEdition != null) cancelEdition.run();
+            cancelEdition = null;
+            editionLoading = false;
             coverGeneration++;
             if (coverRequest != null) coverRequest.cancel();
         }
@@ -990,7 +1008,7 @@ final class BookCardDialog {
             if (result != null && result.current != null) {
                 position = result.current.kind == SeriesOrder.Kind.BOOK ? result.current.position : null;
             }
-            seriesPosition.setText(position == null ? text(R.string.book_series) : text(R.string.book_series_position, displayNumber(position)));
+            seriesPosition.setText(position == null ? text(R.string.series_book_list) : text(R.string.book_series_position, displayNumber(position)));
             String value = result == null || result.next == null ? "" : text(R.string.book_series_next, result.next.title);
             next.setText(value);
             next.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1036,7 +1054,7 @@ final class BookCardDialog {
                 cancelAnnotation = null;
                 bookRoute.annotation = value;
                 showAnnotation(error);
-                if (value != null) {
+                if (value != null && !value.startsWith(text(R.string.annotation_work_preview) + "\n\n")) {
                     recheckRatingAfterDescription();
                     if (hasSeries()) lookupSeries(bookRoute, true);
                 }
@@ -1104,7 +1122,9 @@ final class BookCardDialog {
         }
 
         private void recheckRatingAfterDescription() {
-            if (ratingLoading || bookRoute.annotation == null || bookRoute.ratingRetriedAfterDescription) return;
+            if (ratingLoading || editionLoading || bookRoute.annotation == null || bookRoute.annotation.isEmpty()
+                    || bookRoute.annotation.startsWith(text(R.string.annotation_work_preview) + "\n\n")
+                    || bookRoute.ratingRetriedAfterDescription) return;
             if (rating != null && "edition".equals(rating.provider)) {
                 bookRoute.ratingRetriedAfterDescription = true;
                 loadRating(true);
@@ -1114,8 +1134,14 @@ final class BookCardDialog {
         private void renderRating(String error) {
             CatalogDb.Rating value = rating;
             String caption = null;
-            ratingButton.setEnabled(true);
+            ratingButton.setEnabled(!editionLoading);
             ratingSource.setVisibility(View.GONE);
+            if (editionLoading) {
+                ratingScore.setText(text(R.string.series_edition_checking));
+                ratingButton.setContentDescription(text(R.string.series_edition_checking));
+                ratingError.setVisibility(View.GONE);
+                return;
+            }
             ratingScore.setTextColor(value != null && value.score != null ? appearance.rating : appearance.accent);
             if (value != null && value.score != null) {
                 boolean openLibrary = isOpenLibrary(value);
@@ -1126,10 +1152,9 @@ final class BookCardDialog {
                 ratingButton.setOnClickListener(view -> openRatingSource(activity, value));
             } else {
                 String name;
-                boolean clarify = error == null && value != null && "edition".equals(value.provider)
-                        && bookRoute.annotation == null;
+                boolean clarify = value != null && "edition".equals(value.provider) && editionLookup != null;
                 boolean retry = true;
-                if (error != null) {
+                if (error != null && !clarify) {
                     name = text(R.string.book_rating_unavailable);
                 } else if (value == null && !bookRoute.ratingCheckedOnline) {
                     name = text(R.string.book_find_rating);
@@ -1137,7 +1162,8 @@ final class BookCardDialog {
                 } else if (value != null && "edition".equals(value.provider)) {
                     name = clarify ? text(R.string.book_identify_edition) : text(R.string.book_edition_rating_not_found);
                     if (clarify) {
-                        caption = text(R.string.book_description_required);
+                        caption = bookRoute.editionFailure == null
+                                ? text(R.string.series_edition_explanation) : bookRoute.editionFailure;
                         retry = false;
                     }
                 } else if (value != null && "collection".equals(value.provider)) {
@@ -1147,9 +1173,8 @@ final class BookCardDialog {
                 }
                 ratingScore.setText(name);
                 ratingButton.setOnClickListener(view -> {
-                    if (!clarify) loadRating(true);
-                    else if (!bookRoute.descriptionOpen) toggleDescription(annotationToggle);
-                    else if (cancelAnnotation == null) loadAnnotation();
+                    if (clarify) identifyEdition();
+                    else loadRating(true);
                 });
                 if (retry) ratingSource.setText(text(R.string.book_retry));
                 ratingSource.setVisibility(retry ? View.VISIBLE : View.GONE);
@@ -1157,6 +1182,40 @@ final class BookCardDialog {
             }
             ratingError.setText(caption);
             ratingError.setVisibility(caption == null ? View.GONE : View.VISIBLE);
+        }
+
+        private void identifyEdition() {
+            if (editionLoading || editionLookup == null) return;
+            bookRoute.editionFailure = null;
+            editionLoading = true;
+            int request = ++editionGeneration;
+            renderRating(null);
+            Runnable cancellation = editionLookup.load(book, (identified, error) -> {
+                if (active != this || request != editionGeneration) return;
+                editionLoading = false;
+                cancelEdition = null;
+                if (!identified) {
+                    bookRoute.editionFailure = error == null ? text(R.string.series_edition_unconfirmed) : error;
+                    renderRating(null);
+                    return;
+                }
+                loadRating(true);
+                if (hasSeries()) lookupSeries(bookRoute, true);
+                // If the old screen showed only a work-level preview, re-read for this now identified edition.
+                if (bookRoute.annotation != null
+                        && bookRoute.annotation.startsWith(text(R.string.annotation_work_preview) + "\n\n")) {
+                    bookRoute.annotation = null;
+                    if (bookRoute.descriptionOpen) loadAnnotation();
+                }
+                if (seriesChoices != null) seriesChoices.load(book, choices -> {
+                    if (active != this || request != editionGeneration || choices == null) return;
+                    if (!choices.languages.isEmpty() || !choices.collections.isEmpty()) {
+                        bookRoute.choices = choices;
+                        renderChoices();
+                    }
+                });
+            });
+            if (editionLoading && request == editionGeneration) cancelEdition = cancellation;
         }
 
         private void stopRating() {
