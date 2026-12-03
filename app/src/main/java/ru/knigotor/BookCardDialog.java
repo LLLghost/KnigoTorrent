@@ -41,7 +41,6 @@ import ru.knigotor.core.SeriesOrder;
 
 import java.math.BigDecimal;
 import java.text.NumberFormat;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -163,6 +162,7 @@ final class BookCardDialog {
 
     private static final class BookRoute implements Route {
         final Book book;
+        final SeriesRoute parent;
         WorkChoices choices;
         String selectedLanguage;
         boolean loadingChoices;
@@ -176,9 +176,10 @@ final class BookCardDialog {
         boolean descriptionOpen;
         int scrollY;
 
-        BookRoute(Book book, WorkChoices choices) {
+        BookRoute(Book book, WorkChoices choices, SeriesRoute parent) {
             this.book = book;
             this.choices = choices;
+            this.parent = parent;
         }
 
         boolean collection() {
@@ -227,7 +228,6 @@ final class BookCardDialog {
     private final BiConsumer<Book, MainActivity.Format> download;
     private final boolean needsMetadata;
     private final Runnable refreshMetadata;
-    private final ArrayDeque<Route> history = new ArrayDeque<>();
     private Screen active;
     private SeriesChoices seriesChoices;
 
@@ -253,7 +253,7 @@ final class BookCardDialog {
 
     void show(Book anchor, WorkChoices choices) {
         close();
-        reveal(new BookRoute(anchor, choices));
+        reveal(new BookRoute(anchor, choices, null));
     }
 
     private WorkChoices singleBook(Book book) {
@@ -276,18 +276,28 @@ final class BookCardDialog {
     }
 
     void close() {
-        history.clear();
         dismissActive();
     }
 
-    private void push(Route route) {
-        if (active != null) history.addLast(active.route);
-        reveal(route);
+    private void openSeries(BookRoute book) {
+        SeriesRoute parent = book.parent;
+        if (parent != null && seriesTitle(parent.anchor.book, parent.anchor.series)
+                .equalsIgnoreCase(seriesTitle(book.book, book.series))) {
+            reveal(parent);
+            return;
+        }
+        reveal(new SeriesRoute(book));
     }
 
     private void back() {
-        dismissActive();
-        if (!history.isEmpty()) reveal(history.removeLast());
+        if (active == null) return;
+        Route route = active.route;
+        if (route instanceof SeriesRoute) reveal(((SeriesRoute) route).anchor);
+        else {
+            SeriesRoute parent = ((BookRoute) route).parent;
+            if (parent == null) close();
+            else reveal(parent);
+        }
     }
 
     private void dismissActive() {
@@ -305,13 +315,14 @@ final class BookCardDialog {
     }
 
     private void follow(BookRoute anchor, Book to) {
+        if (!(active instanceof BookSeriesScreen)) return;
         if (anchor.book.sameBook(to)) {
-            if (active instanceof BookSeriesScreen) back();
+            back();
             return;
         }
-        BookRoute route = new BookRoute(to, singleBook(to));
+        BookRoute route = new BookRoute(to, singleBook(to), (SeriesRoute) active.route);
         route.loadingChoices = seriesChoices != null;
-        push(route);
+        reveal(route);
         if (seriesChoices == null) return;
         seriesChoices.load(to, choices -> {
             route.loadingChoices = false;
@@ -578,7 +589,7 @@ final class BookCardDialog {
             add(seriesCopy, next, 2);
             seriesLine.addView(seriesCopy, new LinearLayout.LayoutParams(0, -2, 1));
             seriesLine.addView(symbol(R.drawable.ic_ui_next, appearance.ink));
-            action(seriesLine, 8, () -> push(new SeriesRoute(bookRoute)));
+            action(seriesLine, 8, () -> openSeries(bookRoute));
             if (hasSeries) {
                 divider(sections);
                 sections.addView(seriesLine, new LinearLayout.LayoutParams(-1, -2));

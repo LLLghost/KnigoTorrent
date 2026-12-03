@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disc_online">Public reading lists</string>
+    <string name="disc_space">Across the stars</string>
+    <string name="disc_fantasy">Other worlds</string>
+    <string name="disc_humorous">Fantasy with a sense of humor</string>
+    <string name="disc_cyberpunk">Neon futures</string>
+    <string name="disc_steampunk">Steam and steel</string>
+    <string name="disc_after">After the end</string>
+    <string name="disc_time">Twists in time</string>
+    <string name="disc_sf">Science fiction</string>
+    <string name="disc_urban">Magic in the city</string>
+    <string name="disc_magic">Dragons and enchantments</string>
+    <string name="disc_game">Worlds with game rules</string>
+    <string name="disc_horror">Things that haunt us</string>
+    <string name="disc_mystery">Crimes and clues</string>
+    <string name="disc_spies">Undercover</string>
+    <string name="disc_thriller">On the edge</string>
+    <string name="disc_voyages">Far horizons</string>
+    <string name="disc_past">Journeys into the past</string>
+    <string name="disc_classics">Classics worth revisiting</string>
+    <string name="disc_modern">Contemporary fiction</string>
+    <string name="disc_short">Short reads</string>
+    <string name="disc_myth">Myths and folk tales</string>
+    <string name="disc_romance">Love stories</string>
+    <string name="disc_war">Lives in wartime</string>
+    <string name="disc_words">Poetry, plays, and essays</string>
+</resources>

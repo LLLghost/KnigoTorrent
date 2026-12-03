@@ -6,13 +6,19 @@ Booktor is an Android app for browsing book catalogs and downloading individual 
 
 ## Quick start
 
-1. Install the APK from [GitHub Releases](https://github.com/LLLghost/KnigoTorrent/releases) or [build it from source](#build-from-source). The published 2.4.1 APK still appears as **Книготор** on Android.
+1. Install the APK from [GitHub Releases](https://github.com/LLLghost/KnigoTorrent/releases) or [build it from source](#build-from-source). New builds use beta version numbers. If the current beta is not listed yet, build it from source.
 2. Open **Catalog (Каталог)**, tap **Add a source (Добавить источник)** or **+**, and select a ZIP file, torrent file, magnet link, or OPDS catalog.
 3. Find a book and open its details. Choose **Download book**, **Choose an edition**, or **Download collection**, then select the language, edition, or format as prompted. Downloaded books appear on the **Shelf (Полка)**.
+
+Booktor is in beta. **0.1.0-beta.1** is newer than **2.4.2** on Android: the internal build number increased from 20 to 21. An in-place update still requires the same application ID and signing key. See [update compatibility (Russian)](RELEASING.md#совместимость-с-предыдущими-apk).
 
 The interface follows Android's primary language by default: Russian for Russian, English otherwise. Choose **Settings → App language** to override it. This does not change book titles or the languages of editions.
 
 Indexing runs in the background while the app is minimized. Allow notifications when prompted to see indexing progress. Android can still limit background work; if indexing is interrupted, reopen Booktor to resume the saved queue.
+
+To load ratings for use offline, import a Booktor ratings pack (`.jsonl.gz`) in **Settings → Book ratings**. FantLab remains the preferred rating source; when no matching local rating is available, Booktor can look it up online.
+
+**Discover** shows named shelves from your catalogs and public lists from Open Library. Booktor matches online lists to locally available books. Recent download genres affect shelf order on the device; download history does not leave the app.
 
 [User guide (Russian)](USAGE.md) · [Changelog (Russian)](CHANGELOG.md) · [Contributing (Russian)](CONTRIBUTING.md)
 

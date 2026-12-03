@@ -32,7 +32,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
     public static final int ORDER_RATING = 4;
 
     private static final String DATABASE_NAME = "book-catalog.db";
-    private static final int DATABASE_VERSION = 3;
+    private static final int DATABASE_VERSION = 4;
     private static final int MAX_PAGE_SIZE = 200;
     private static final int MAX_QUERY_LENGTH = 256;
     private static final int MAX_QUERY_TOKENS = 16;
@@ -60,7 +60,13 @@ public final class CatalogDb extends SQLiteOpenHelper {
     private static final String STORE_RATING = "INSERT OR REPLACE INTO book_rating(source_key, "
             + RATING_COLUMNS + ") SELECT ?, ?, ?, ?, ?, ?, ?, ?"
             + " WHERE NOT EXISTS (SELECT 1 FROM book_rating WHERE source_key = ? AND archive = ?"
-            + " AND file_name = ? AND checked_at > ?)";
+            + " AND file_name = ? AND (checked_at > ? OR (score IS NOT NULL AND provider = '"
+            + OpenLibraryRatings.PROVIDER + "' AND ? = 1)))";
+    private static final String STORE_OFFLINE_RATING = "INSERT OR REPLACE INTO book_rating(source_key, "
+            + RATING_COLUMNS + ") SELECT ?, ?, ?, ?, ?, ?, ?, ?"
+            + " WHERE NOT EXISTS (SELECT 1 FROM book_rating WHERE source_key = ? AND archive = ?"
+            + " AND file_name = ? AND (checked_at > ? OR (score IS NOT NULL AND provider != '"
+            + OpenLibraryRatings.PROVIDER + "') OR provider IN ('edition','collection') OR ? = 1))";
     private static final String UPDATE_RATING =
             "UPDATE books SET rating_score = ?, rating_votes = ? WHERE archive = ? AND file_name = ?";
 
@@ -112,6 +118,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
         createMetadataSchema(db);
         createMetadataIndexes(db);
         createRatingsSchema(db);
+        createOfflineRatingSchema(db);
     }
 
     @Override
@@ -127,10 +134,19 @@ public final class CatalogDb extends SQLiteOpenHelper {
             createRatingsSchema(db);
             version = 3;
         }
+        if (version == 3 && newVersion >= 4) {
+            createOfflineRatingSchema(db);
+            version = 4;
+        }
         if (version != newVersion) {
             throw new IllegalStateException(
                     "Неизвестная версия каталога: " + oldVersion + " → " + newVersion);
         }
+    }
+
+    private static void createOfflineRatingSchema(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE catalog_source ADD COLUMN catalog_revision INTEGER NOT NULL DEFAULT 0");
+        db.execSQL("ALTER TABLE catalog_source ADD COLUMN ol_snapshot TEXT NOT NULL DEFAULT ''");
     }
 
     private static void createRatingsSchema(SQLiteDatabase db) {
@@ -343,8 +359,10 @@ public final class CatalogDb extends SQLiteOpenHelper {
                 throw new IOException("В INPX нет доступных книг");
             }
             insertFilters(db, languages, genres);
-            db.execSQL("INSERT OR REPLACE INTO catalog_source(singleton, source_key, book_count, metadata_ready)"
-                    + " VALUES (1, ?, ?, 1)", new Object[]{sourceKey, count});
+            db.execSQL("INSERT OR REPLACE INTO catalog_source(singleton, source_key, book_count, metadata_ready,"
+                    + " catalog_revision, ol_snapshot) VALUES (1, ?, ?, 1,"
+                    + " COALESCE((SELECT catalog_revision + 1 FROM catalog_source WHERE singleton = 1), 1), '')",
+                    new Object[]{sourceKey, count});
             restoreRatings(db, sourceKey);
             db.setTransactionSuccessful();
             return count;
@@ -437,6 +455,63 @@ public final class CatalogDb extends SQLiteOpenHelper {
         }
     }
 
+    static final class OfflineRatingState {
+        final long revision;
+        final String snapshot;
+
+        OfflineRatingState(long revision, String snapshot) {
+            this.revision = revision;
+            this.snapshot = snapshot;
+        }
+    }
+
+    OfflineRatingState offlineRatingState(String sourceKey) {
+        return offlineRatingState(getReadableDatabase(), sourceKey);
+    }
+
+    private static OfflineRatingState offlineRatingState(SQLiteDatabase db, String sourceKey) {
+        try (Cursor cursor = db.rawQuery("SELECT catalog_revision, ol_snapshot FROM catalog_source"
+                + " WHERE singleton = 1 AND source_key = ?", new String[]{sourceKey})) {
+            return cursor.moveToFirst() ? new OfflineRatingState(cursor.getLong(0), cursor.getString(1)) : null;
+        }
+    }
+
+    boolean finishOfflineRatings(String sourceKey, long revision, String snapshot) {
+        try (SQLiteStatement finish = getWritableDatabase().compileStatement(
+                "UPDATE catalog_source SET ol_snapshot = ? WHERE singleton = 1 AND source_key = ?"
+                        + " AND catalog_revision = ?")) {
+            finish.bindString(1, snapshot);
+            finish.bindString(2, sourceKey);
+            finish.bindLong(3, revision);
+            return finish.executeUpdateDelete() == 1;
+        }
+    }
+
+    int saveOfflineRatings(String sourceKey, long revision, List<Rating> ratings) {
+        if (ratings.isEmpty()) {
+            OfflineRatingState state = offlineRatingState(sourceKey);
+            return state != null && state.revision == revision ? 0 : -1;
+        }
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try (SQLiteStatement save = db.compileStatement(STORE_OFFLINE_RATING);
+             SQLiteStatement update = db.compileStatement(UPDATE_RATING)) {
+            OfflineRatingState state = offlineRatingState(db, sourceKey);
+            if (state == null || state.revision != revision) return -1;
+            int changed = 0;
+            for (Rating rating : ratings) {
+                if (storeRating(save, sourceKey, rating)) {
+                    projectRating(update, rating);
+                    changed++;
+                }
+            }
+            db.setTransactionSuccessful();
+            return changed;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     private static boolean storeRating(SQLiteStatement save, String sourceKey, Rating rating) {
         save.bindString(1, sourceKey);
         save.bindString(2, rating.archive);
@@ -451,6 +526,7 @@ public final class CatalogDb extends SQLiteOpenHelper {
         save.bindString(10, rating.archive);
         save.bindString(11, rating.file);
         save.bindLong(12, rating.checkedAt);
+        save.bindLong(13, rating.score == null ? 1 : 0);
         return save.executeUpdateDelete() != 0;
     }
 
@@ -728,6 +804,20 @@ public final class CatalogDb extends SQLiteOpenHelper {
         return readRankedRows(request.sql, request.args, limit, 0);
     }
 
+    List<RankedRow> collectionTitleRows(String sourceKey, List<String> normalizedTitles,
+                                        int media, Set<String> excludedGenres) {
+        if (normalizedTitles.isEmpty() || normalizedTitles.size() > 100) return Collections.emptyList();
+        FindSql request = filteredQuery(RANKED_COLUMNS, sourceKey, "", "", "", "", excludedGenres, media, false);
+        request.sql.append(" AND b.title_key IN (");
+        for (int i = 0; i < normalizedTitles.size(); i++) {
+            if (i != 0) request.sql.append(',');
+            request.sql.append('?');
+            request.args.add(normalizedTitles.get(i));
+        }
+        request.sql.append(") ORDER BY b.title_key, b.id");
+        return readRankedRows(request.sql, request.args, 200, 0);
+    }
+
     List<RankedRow> discoveryWindow(String sourceKey, long firstId, int limit) {
         if (sourceKey == null || firstId < 1 || limit <= 0) return Collections.emptyList();
         StringBuilder sql = new StringBuilder("SELECT ").append(RANKED_COLUMNS)
@@ -855,7 +945,8 @@ public final class CatalogDb extends SQLiteOpenHelper {
             sql.append(" AND NOT EXISTS (SELECT 1 FROM book_rating r WHERE r.source_key = ?")
                     .append(" AND r.archive = b.archive AND r.file_name = b.file_name")
                     .append(" AND (r.score IS NOT NULL OR r.provider NOT IN ('', ?))")
-                    .append(" AND r.checked_at >= CASE WHEN r.score IS NULL THEN ? ELSE ? END)");
+                    .append(" AND (r.provider = '").append(OpenLibraryRatings.PROVIDER)
+                    .append("' OR r.checked_at >= CASE WHEN r.score IS NULL THEN ? ELSE ? END))");
             args.add(sourceKey);
             args.add(LEGACY_UNMATCHED_RATING);
             args.add(Long.toString(now - NO_MATCH_MAX_AGE));

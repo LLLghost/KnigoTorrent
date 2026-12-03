@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="disc_online">Подборки из открытых источников</string>
+    <string name="disc_space">Путешествия к звёздам</string>
+    <string name="disc_fantasy">Другие миры</string>
+    <string name="disc_humorous">Фэнтези с юмором</string>
+    <string name="disc_cyberpunk">Неоновое будущее</string>
+    <string name="disc_steampunk">Пар и сталь</string>
+    <string name="disc_after">После конца света</string>
+    <string name="disc_time">Время пошло не так</string>
+    <string name="disc_sf">Научная фантастика</string>
+    <string name="disc_urban">Магия в городе</string>
+    <string name="disc_magic">Драконы и чары</string>
+    <string name="disc_game">Миры по правилам игры</string>
+    <string name="disc_horror">Истории не на ночь</string>
+    <string name="disc_mystery">Преступления и улики</string>
+    <string name="disc_spies">Под прикрытием</string>
+    <string name="disc_thriller">Держат в напряжении</string>
+    <string name="disc_voyages">За горизонтом</string>
+    <string name="disc_past">Путешествия в прошлое</string>
+    <string name="disc_classics">Классика, к которой возвращаются</string>
+    <string name="disc_modern">Современная проза</string>
+    <string name="disc_short">Короткие истории</string>
+    <string name="disc_myth">Мифы и сказания</string>
+    <string name="disc_romance">Истории любви</string>
+    <string name="disc_war">Жизнь во время войны</string>
+    <string name="disc_words">Стихи, пьесы и эссе</string>
+</resources>

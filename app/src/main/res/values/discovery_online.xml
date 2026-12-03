@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_online_hugo">Hugo Award winners: best novel</string>
+    <string name="discovery_online_fantasy">Fantasy from Open Library</string>
+    <string name="discovery_online_science_fiction">Science fiction from Open Library</string>
+    <string name="discovery_online_mystery">Mystery fiction from Open Library</string>
+</resources>

@@ -50,11 +50,9 @@ import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -76,7 +74,6 @@ public final class OpdsActivity extends Activity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final ArrayDeque<Page> history = new ArrayDeque<>();
     private Appearance appearance;
     private URI startUri;
     private OpdsClient.Credentials credentials;
@@ -178,10 +175,8 @@ public final class OpdsActivity extends Activity {
     public void onBackPressed() {
         if (working != null) {
             cancelJob();
-        } else if (!history.isEmpty()) {
-            page = history.removeLast();
-            refresh(true);
-            hideStatus();
+        } else if (page != null && page.parent != null) {
+            showExistingPage(page.parent);
         } else {
             super.onBackPressed();
         }
@@ -286,20 +281,41 @@ public final class OpdsActivity extends Activity {
 
     private void openFeed(URI uri, String fallback, boolean push) {
         if (uri == null) return;
+        if (push) {
+            for (Page ancestor = page; ancestor != null; ancestor = ancestor.parent) {
+                if (ancestor.requested.normalize().equals(uri.normalize())
+                        || (ancestor.resolved != null && ancestor.resolved.normalize().equals(uri.normalize()))) {
+                    showExistingPage(ancestor);
+                    return;
+                }
+            }
+        }
         Job job = new Job(() -> openFeed(uri, fallback, push));
         start(job, UiLanguage.text(R.string.opds_opening), UiLanguage.text(R.string.opds_open_failed),
                 task -> OpdsClient.read(uri, credentials), feed -> accept(uri, fallback, push, feed), null);
     }
 
     private void accept(URI uri, String fallback, boolean push, OpdsClient.Feed feed) {
-        if (push && page != null) {
-            page.first = list.getFirstVisiblePosition();
-            View first = list.getChildAt(0);
-            page.top = first == null ? 0 : first.getTop() - list.getPaddingTop();
-            history.addLast(page);
-        }
-        page = new Page(uri, nonBlank(feed.title, fallback), feed);
+        Page previous = page;
+        if (push) rememberScroll(previous);
+        page = new Page(uri, nonBlank(feed.title, fallback), feed,
+                push ? previous : previous == null ? null : previous.parent,
+                !push && previous != null && previous.searchResults);
         refresh(false);
+        hideStatus();
+    }
+
+    private void rememberScroll(Page owner) {
+        if (owner == null) return;
+        owner.first = list.getFirstVisiblePosition();
+        View first = list.getChildAt(0);
+        owner.top = first == null ? 0 : first.getTop() - list.getPaddingTop();
+    }
+
+    private void showExistingPage(Page existing) {
+        if (page == existing) return;
+        page = existing;
+        refresh(true);
         hideStatus();
     }
 
@@ -311,9 +327,7 @@ public final class OpdsActivity extends Activity {
         start(job, UiLanguage.text(R.string.opds_loading_next), UiLanguage.text(R.string.opds_next_failed),
                 task -> OpdsClient.read(next.uri, credentials), feed -> {
                     if (page != current) return;
-                    current.first = list.getFirstVisiblePosition();
-                    View first = list.getChildAt(0);
-                    current.top = first == null ? 0 : first.getTop() - list.getPaddingTop();
+                    rememberScroll(current);
                     current.append(feed, next.uri);
                     refresh(true);
                     hideStatus();
@@ -321,9 +335,7 @@ public final class OpdsActivity extends Activity {
     }
 
     private OpdsClient.Feed searchFeed() {
-        if (page != null && page.search != null) return page.search;
-        for (Iterator<Page> cursor = history.descendingIterator(); cursor.hasNext(); ) {
-            Page parent = cursor.next();
+        for (Page parent = page; parent != null; parent = parent.parent) {
             if (parent.search != null) return parent.search;
         }
         return null;
@@ -371,7 +383,16 @@ public final class OpdsActivity extends Activity {
             URI search = OpdsClient.searchUri(feed, query, credentials);
             if (search == null) throw new LoadError(UiLanguage.text(R.string.opds_search_unavailable));
             return new SearchResult(search, OpdsClient.read(search, credentials));
-        }, result -> accept(result.uri, UiLanguage.text(R.string.opds_search), true, result.feed), null);
+        }, this::acceptSearch, null);
+    }
+
+    private void acceptSearch(SearchResult result) {
+        Page parent = page == null ? null : page.searchResults ? page.parent : page;
+        if (parent == page) rememberScroll(parent);
+        page = new Page(result.uri, nonBlank(result.feed.title, UiLanguage.text(R.string.opds_search)),
+                result.feed, parent, true);
+        refresh(false);
+        hideStatus();
     }
 
     private void refresh(boolean restoreScroll) {
@@ -1074,7 +1095,10 @@ public final class OpdsActivity extends Activity {
     }
 
     private static final class Page {
+        final Page parent;
+        final boolean searchResults;
         final URI requested;
+        final URI resolved;
         final String label;
         final List<OpdsClient.Entry> entries = new ArrayList<>();
         final Set<URI> visited = new HashSet<>();
@@ -1084,9 +1108,12 @@ public final class OpdsActivity extends Activity {
         int first;
         int top;
 
-        Page(URI requested, String label, OpdsClient.Feed feed) {
+        Page(URI requested, String label, OpdsClient.Feed feed, Page parent, boolean searchResults) {
             this.requested = requested;
+            this.resolved = feed.uri;
             this.label = label;
+            this.parent = parent;
+            this.searchResults = searchResults;
             append(feed, requested);
         }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ol_settings">Оценки книг</string>
+    <string name="ol_settings_detail">Импорт локальных оценок Open Library</string>
+    <string name="ol_settings_description">Импортируй пакет оценок для Booktor (.jsonl.gz). Книги сопоставляются по названию и автору, каталог никуда не отправляется. Существующие оценки Фантлаба и других онлайн-источников сохраняются.</string>
+    <string name="ol_no_pack">Пакет оценок ещё не установлен.</string>
+    <string name="ol_installed">Снимок от %1$s · произведений с оценками: %2$s</string>
+    <string name="ol_import">Импортировать пакет</string>
+    <string name="ol_importing">Импортирую оценки…</string>
+    <string name="ol_import_progress">Импортировано произведений с оценками: %1$s</string>
+    <string name="ol_matching">Проверено записей в источнике: %1$s</string>
+    <string name="ol_pack_invalid">Пакет оценок повреждён или не поддерживается. Выбери .jsonl.gz для Booktor.</string>
+    <string name="ol_done">Снимок оценок от %1$s · найдено совпадений: %2$s</string>
+</resources>

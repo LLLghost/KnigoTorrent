@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ol_settings">Book ratings</string>
+    <string name="ol_settings_detail">Import local Open Library ratings</string>
+    <string name="ol_settings_description">Import a Booktor ratings pack (.jsonl.gz). Matching uses titles and authors without sending your catalog. Existing FantLab and other online ratings are kept.</string>
+    <string name="ol_no_pack">No ratings pack installed.</string>
+    <string name="ol_installed">Snapshot %1$s · %2$s rated works</string>
+    <string name="ol_import">Import pack</string>
+    <string name="ol_importing">Importing ratings…</string>
+    <string name="ol_import_progress">Rated works imported · %1$s</string>
+    <string name="ol_matching">Matching books in source · %1$s</string>
+    <string name="ol_pack_invalid">Invalid or unsupported Booktor ratings pack. Choose a .jsonl.gz pack made for Booktor.</string>
+    <string name="ol_done">Ratings snapshot %1$s · matched catalog entries: %2$s</string>
+</resources>
