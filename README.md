@@ -1,45 +1,37 @@
-# Книготор
+# Booktor
 
-Android-приложение для поиска по книжным каталогам и загрузки отдельных книг из архивов BitTorrent. Если раздача содержит индекс INPX, приложение может построить локальный каталог и запрашивать только блоки, нужные для выбранной записи, вместо скачивания всего архива. Сетевые каталоги OPDS тоже поддерживаются.
+[Читать по-русски](README.ru.md)
 
-## Быстрый старт
+Booktor is an Android app for browsing book catalogs and downloading individual books from BitTorrent archives. If a torrent includes an INPX index, Booktor can build a local catalog and fetch only the torrent pieces needed for the selected book instead of downloading the entire archive. It also supports OPDS catalogs.
 
-1. Установите APK из [GitHub Releases](https://github.com/LLLghost/KnigoTorrent/releases), если для нужной версии он опубликован, или [соберите APK](#сборка).
-2. В **«Каталоге»** нажмите **«Добавить источник»** или **«+»** и выберите ZIP, торрент, magnet-ссылку или OPDS.
-3. Когда появится каталог, найдите книгу, откройте карточку и нажмите основную кнопку: **«Скачать книгу»**, **«Выбрать издание»** или **«Скачать сборник»**. Затем уточните язык или издание, если предложено, и формат. Скачанное появится на **«Полке»**.
+## Quick start
 
-Ниже схема работы, а не скриншот приложения:
+1. Install the APK from [GitHub Releases](https://github.com/LLLghost/KnigoTorrent/releases) or [build it from source](#build-from-source). The published 2.4.1 APK still appears as **Книготор** on Android.
+2. Open **Catalog (Каталог)**, tap **Add a source (Добавить источник)** or **+**, and select a ZIP file, torrent file, magnet link, or OPDS catalog.
+3. Find a book and open its details. Choose **Download book**, **Choose an edition**, or **Download collection**, then select the language, edition, or format as prompted. Downloaded books appear on the **Shelf (Полка)**.
 
-```mermaid
-flowchart LR
-    A["Добавить свой источник"] --> B["Открыть каталог"]
-    B --> C["Найти книгу"]
-    C --> D["Выбрать язык и формат"]
-    D --> E["Сохранить на полку"]
-```
+[User guide (Russian)](USAGE.md) · [Changelog (Russian)](CHANGELOG.md) · [Contributing (Russian)](CONTRIBUTING.md)
 
-[Руководство пользователя](USAGE.md) · [Что изменилось](CHANGELOG.md) · [Как помочь проекту](CONTRIBUTING.md)
+## Requirements and limitations
 
-## Требования и ограничения
+- Android 8.0+ (API 26) on **ARM64** or **x86-64**. On Android 8–9, you select the destination for a single file when saving it. Saving a multi-file audiobook requires Android 10 or later.
+- The default edition supports ZIP/ZIP64, ISO 9660/Joliet, and OPDS 1.2/2.0. The optional `rar` edition adds support for single-volume, unencrypted RAR4 archives. RAR5, multi-volume RAR, and encrypted RAR are not supported.
+- You can search imported torrent catalogs offline. Downloading a book that is not cached requires available peers. BitTorrent transfers whole pieces, so the transfer size can exceed the book size.
+- Booktor does not include books, catalogs, torrent files, or magnet links. Add only sources and materials you are allowed to use.
+- Online metadata lookup uses FantLab and Open Library. For details about network requests and OPDS authentication, see the [privacy notes (Russian)](SECURITY.md#приватность).
 
-- Android 8.0+ (API 26), **ARM64** или **x86-64**. На Android 8–9 путь для одиночного файла выбирается при сохранении; сохранение аудиокниги из нескольких файлов требует Android 10+.
-- Обычная сборка поддерживает ZIP/ZIP64, ISO 9660/Joliet и OPDS 1.2/2.0. Однотомный RAR4 есть только в отдельной сборке. RAR5, многотомные и зашифрованные RAR не поддерживаются.
-- Поиск по уже импортированным торрент-каталогам работает офлайн. Для загрузки книги, которой ещё нет в кэше, нужны доступные пиры; трафик считается целыми торрент-блоками.
-- Проект **не поставляет** торрент-файлы, magnet-ссылки на раздачи, каталоги или книги. Подключайте только источники и материалы, которыми вправе пользоваться.
-- Сетевой поиск метаданных использует ФантЛаб и Open Library. Подробнее о передаваемых данных и защищённых OPDS-источниках см. [раздел о приватности](SECURITY.md#приватность).
+## Build from source
 
-## Сборка
-
-Установите **JDK 17**, **Android SDK Platform 35** и **Build Tools 35.0.0**. Укажите SDK через `ANDROID_HOME` или `sdk.dir` в неотслеживаемом `local.properties`. Для первой сборки нужен интернет: Gradle скачивает инструменты и зависимости, в том числе JAR-файлы из репозитория FrostWire.
+Install **JDK 17**, **Android SDK Platform 35**, and **Build Tools 35.0.0**. Set `ANDROID_HOME` or set `sdk.dir` in an untracked `local.properties` file. The first build needs internet access to fetch tools and dependencies, including JARs from FrostWire's Maven repository.
 
 ```sh
 ./gradlew assembleOpenSourceDebug
 ```
 
-На Windows: `gradlew.bat assembleOpenSourceDebug`. APK появится в `app/build/outputs/apk/openSource/debug/`. Это отладочная сборка, а не подписанный релиз.
+On Windows, use `gradlew.bat assembleOpenSourceDebug`. The APK is in `app/build/outputs/apk/openSource/debug/`. This is a debug build, not a signed release.
 
-Для сборки с RAR4 используйте `assembleRarDebug`; результат в `app/build/outputs/apk/rar/debug/`. Варианты используют один идентификатор приложения; если нужна отдельная установка рядом с основной, добавьте `-PparallelInstall` к команде сборки одного из вариантов.
+For RAR4 support, run `assembleRarDebug`. Its APK is in `app/build/outputs/apk/rar/debug/`. The two editions use the same application ID by default. To install a build alongside the main app, add `-PparallelInstall`. See the [release checklist (Russian)](RELEASING.md#совместимость-с-предыдущими-apk) for update compatibility and package suffixes.
 
-## Лицензия
+## License
 
-Собственный код Книготора опубликован под [MIT](LICENSE). У зависимостей свои лицензии. Вариант `openSource` не включает Junrar; вариант `rar` включает его на отдельных условиях UnRAR. См. [разбор зависимостей](docs/dependencies.md) и уведомления о сторонних лицензиях в исходниках и составе APK.
+Booktor's own code is released under the [MIT License](LICENSE). Dependencies have their own licenses. The `openSource` edition excludes Junrar; the optional `rar` edition includes it under separate UnRAR terms. See the [dependency breakdown (Russian)](docs/dependencies.md) and the third-party notices in the source and APK.

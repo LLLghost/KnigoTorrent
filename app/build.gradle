@@ -12,9 +12,6 @@ android {
         if (project.hasProperty('parallelInstall')) {
             applicationIdSuffix (project.findProperty('parallelSuffix') ?: '.parallel')
         }
-        manifestPlaceholders = [
-                launcherLabel: project.hasProperty('parallelInstall') ? 'Книготор 2.4.1' : '@string/app_name'
-        ]
         minSdk 26
         targetSdk 35
         versionCode 19
