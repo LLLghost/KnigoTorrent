@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="error_opds_password_protect">Не удалось защитить пароль OPDS. Проверь доступность хранилища ключей.</string>
+    <string name="error_opds_password_read">Не удалось прочитать защищённый пароль OPDS. Если проблема повторяется, добавь каталог заново.</string>
+    <string name="error_opds_url">Нужен URL каталога HTTP(S).</string>
+    <string name="error_opds_https">Для OPDS с логином или паролем нужен адрес https://.</string>
+    <string name="error_opds_username_colon">Имя пользователя не может содержать двоеточие.</string>
+    <string name="error_opds_username">Для пароля OPDS нужен логин. Добавь каталог заново.</string>
+    <string name="error_opds_access">Сервер отклонил доступ. Проверьте данные входа.</string>
+    <string name="error_torrent_magnet_invalid">Нужна корректная magnet-ссылка.</string>
+    <string name="error_torrent_magnet_id">В magnet-ссылке нет корректного идентификатора раздачи.</string>
+    <string name="error_torrent_magnet_v1">Для импорта magnet нужен идентификатор BitTorrent v1 (btih).</string>
+    <string name="error_torrent_magnet_peers">Не удалось получить метаданные magnet. Проверь подключение и наличие пиров.</string>
+    <string name="error_torrent_no_data">Загрузка остановилась: нет пиров с нужным куском или данные не поступают</string>
+    <string name="error_torrent_v1">Нужен .torrent BitTorrent v1 или гибрид v1/v2.</string>
+    <string name="error_torrent_piece_limit">В этой версии размер торрент-блока ограничен 32 МиБ.</string>
+    <string name="error_torrent_bad_file">Повреждённый или неподдерживаемый файл .torrent.</string>
+    <string name="error_torrent_no_sources">Не найдено .torrent, INPX или magnet-ссылок.</string>
+    <string name="error_torrent_input_size">Файл источников пуст или превышает 128 МиБ.</string>
+    <string name="error_inpx_no_entries">В каталоге INPX отсутствуют записи .inp.</string>
+    <string name="error_rar_unavailable">Эта сборка не распаковывает RAR. Нужна сборка с поддержкой RAR.</string>
+    <string name="error_rar_encrypted">Архив RAR зашифрован.</string>
+    <string name="error_rar_multipart">Многотомные архивы RAR не поддерживаются.</string>
+    <string name="error_rar_v5">Для этого архива нужна поддержка RAR5. Сейчас доступен RAR4.</string>
+    <string name="error_zip_encrypted">Запись ZIP зашифрована.</string>
+    <string name="error_iso_udf">Образ использует только UDF. Для выборочного чтения нужен ISO 9660 или Joliet.</string>
+</resources>

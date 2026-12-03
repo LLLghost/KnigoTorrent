@@ -12,12 +12,17 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -37,7 +42,7 @@ import java.util.function.BiConsumer;
 /** Local downloads gallery. Artwork is read from the existing cover cache only. */
 final class ShelfScreen {
     private static final int BATCH_SIZE = 36;
-    private static final String[] FILTERS = {"Все", "Текст", "Аудио"};
+    private static final int[] FILTERS = {R.string.shelf_all, R.string.shelf_text, R.string.shelf_audio};
 
     private final Activity activity;
     private final Appearance appearance;
@@ -56,12 +61,16 @@ final class ShelfScreen {
 
     private LinearLayout body;
     private LinearLayout chips;
+    private LinearLayout shelfSearch;
+    private EditText shelfSearchEditor;
     private LinearLayout grid;
     private ViewTreeObserver observer;
     private int filter;
     private int columns;
     private int limit = BATCH_SIZE;
     private boolean pendingCovers;
+    private List<Entry> allEntries = java.util.Collections.emptyList();
+    private String searchText = "";
 
     ShelfScreen(Activity activity, Appearance appearance, BiConsumer<Uri, String> open, Runnable openCatalog) {
         this.activity = activity;
@@ -73,9 +82,17 @@ final class ShelfScreen {
     void render(LinearLayout parent) {
         close();
         body = parent;
+        allEntries = entries(ShelfFiles.items(activity));
+        if (!allEntries.isEmpty()) buildSearch();
+        else {
+            searchText = "";
+            filter = 0;
+        }
         chips = new LinearLayout(activity);
         chips.setGravity(Gravity.CENTER_VERTICAL);
-        body.addView(chips, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams filterParams = new LinearLayout.LayoutParams(-1, -2);
+        if (!allEntries.isEmpty()) filterParams.topMargin = dp(8);
+        body.addView(chips, filterParams);
         grid = new LinearLayout(activity);
         grid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams gallery = new LinearLayout.LayoutParams(-1, -2);
@@ -97,6 +114,8 @@ final class ShelfScreen {
         clearCovers();
         body = null;
         chips = null;
+        shelfSearch = null;
+        shelfSearchEditor = null;
         grid = null;
         pendingCovers = false;
     }
@@ -109,12 +128,87 @@ final class ShelfScreen {
         scheduleCovers();
     }
 
+    private void buildSearch() {
+        LinearLayout field = new LinearLayout(activity);
+        shelfSearch = field;
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setMinimumHeight(dp(52));
+        field.setPadding(dp(13), 0, dp(4), 0);
+        field.setBackground(rounded(appearance.card, 17, appearance.surfaceOutline));
+        ImageView searchIcon = new ImageView(activity);
+        searchIcon.setImageResource(ru.knigotor.R.drawable.ic_ui_search);
+        searchIcon.setColorFilter(appearance.accent);
+        searchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        searchIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        field.addView(searchIcon, new LinearLayout.LayoutParams(dp(23), dp(23)));
+        EditText search = new EditText(activity);
+        shelfSearchEditor = search;
+        search.setSingleLine(true);
+        search.setTextSize(16);
+        search.setPadding(dp(8), dp(6), dp(6), dp(6));
+        search.setBackground(null);
+        search.setHint(UiLanguage.text(R.string.shelf_search));
+        search.setHintTextColor(appearance.muted);
+        search.setTextColor(appearance.ink);
+        search.setText(searchText);
+        field.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton clear = actionIcon(R.drawable.ic_ui_close, UiLanguage.text(R.string.shelf_search_clear));
+        clear.setVisibility(searchText.isEmpty() ? View.GONE : View.VISIBLE);
+        clear.setOnClickListener(v -> search.setText(""));
+        field.addView(clear, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable value) {
+                searchText = value.toString();
+                clear.setVisibility(value.length() == 0 ? View.GONE : View.VISIBLE);
+                limit = BATCH_SIZE;
+                if (grid != null) renderGrid();
+            }
+        });
+        field.setOnClickListener(view -> {
+            if (search.requestFocus()) {
+                InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+                if (keyboard != null) keyboard.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+        body.addView(field, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void clearEmptyShelfControls() {
+        if (!allEntries.isEmpty()) return;
+        searchText = "";
+        filter = 0;
+        limit = BATCH_SIZE;
+        if (shelfSearch == null) return;
+        if (shelfSearchEditor != null && shelfSearchEditor.hasFocus()) {
+            InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(shelfSearchEditor.getWindowToken(), 0);
+            shelfSearchEditor.clearFocus();
+        }
+        body.removeView(shelfSearch);
+        shelfSearch = null;
+        shelfSearchEditor = null;
+    }
+
+    private ImageButton actionIcon(int drawable, String description) {
+        ImageButton icon = new ImageButton(activity);
+        icon.setImageResource(drawable);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setColorFilter(appearance.accent);
+        icon.setContentDescription(description);
+        icon.setPadding(dp(12), dp(12), dp(12), dp(12));
+        icon.setBackground(ripple(appearance.background, 15, 0));
+        return icon;
+    }
+
     private void renderChips() {
         chips.removeAllViews();
+        chips.setVisibility(allEntries.isEmpty() ? View.GONE : View.VISIBLE);
         for (int i = 0; i < FILTERS.length; i++) {
             int selectedFilter = i;
             boolean selected = i == filter;
-            Button chip = button(FILTERS[i]);
+            Button chip = button(UiLanguage.text(FILTERS[i]));
             chip.setTextColor(selected ? appearance.accent : appearance.ink);
             chip.setBackground(ripple(selected ? appearance.soft : appearance.background, 15,
                     selected ? 0 : appearance.surfaceOutline));
@@ -141,13 +235,17 @@ final class ShelfScreen {
         clearCovers();
         grid.removeAllViews();
         columns = columnCount();
-        List<Entry> all = entries(ShelfFiles.items(activity));
+        String query = UiCopy.searchKey(searchText);
         List<Entry> results = new ArrayList<>();
-        for (Entry item : all) {
-            if (filter == 0 || item.audio() == (filter == 2)) results.add(item);
+        for (Entry item : allEntries) {
+            if (filter != 0 && item.audio() != (filter == 2)) continue;
+            ShelfFiles.Item first = item.tracks.get(0);
+            if (UiCopy.matchesAll(query, item.title() + " " + first.coverTitle + " " + first.author)) {
+                results.add(item);
+            }
         }
         if (results.isEmpty()) {
-            empty(all.isEmpty());
+            empty(allEntries.isEmpty(), !query.isEmpty());
             return;
         }
         int shown = Math.min(limit, results.size());
@@ -165,7 +263,7 @@ final class ShelfScreen {
             grid.addView(row, line);
         }
         if (shown < results.size()) {
-            Button more = button("Показать ещё");
+            Button more = button(UiLanguage.text(R.string.shelf_more));
             more.setBackground(ripple(appearance.card, 15, appearance.surfaceOutline));
             more.setTextColor(appearance.accent);
             more.setOnClickListener(view -> {
@@ -177,19 +275,25 @@ final class ShelfScreen {
         scheduleCovers();
     }
 
-    private void empty(boolean allEmpty) {
+    private void empty(boolean allEmpty, boolean searching) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER);
         panel.setPadding(dp(18), dp(24), dp(18), dp(24));
         panel.setBackground(rounded(appearance.card, 20, appearance.surfaceOutline));
-        String message = allEmpty ? "Скачанные книги будут здесь"
-                : filter == 2 ? "Скачанных аудиокниг пока нет" : "Скачанных текстовых книг пока нет";
+        String message = allEmpty ? UiLanguage.text(R.string.shelf_empty)
+                : searching ? UiLanguage.text(R.string.shelf_no_results)
+                : filter == 2 ? UiLanguage.text(R.string.shelf_no_audio) : UiLanguage.text(R.string.shelf_no_text);
         TextView caption = text(message, 16, appearance.ink, true);
         caption.setGravity(Gravity.CENTER);
         panel.addView(caption);
         if (allEmpty) {
-            Button catalog = button("Открыть каталог");
+            TextView detail = text(UiLanguage.text(R.string.shelf_empty_detail), 14, appearance.muted, false);
+            detail.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
+            detailParams.topMargin = dp(7);
+            panel.addView(detail, detailParams);
+            Button catalog = button(UiLanguage.text(R.string.shelf_find_book));
             catalog.setTextColor(appearance.buttonInk);
             catalog.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.buttonRipple),
                     rounded(appearance.accent, 22, 0), null));
@@ -207,7 +311,7 @@ final class ShelfScreen {
         tile.setForeground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
                 rounded(0xffffffff, 12, 0)));
         tile.setFocusable(true);
-        tile.setContentDescription("Открыть «" + entry.title() + "», " + entry.format());
+        tile.setContentDescription(UiLanguage.text(R.string.shelf_a11y_open, entry.title(), entry.format()));
         tile.setOnClickListener(view -> open(entry));
         tile.setOnLongClickListener(view -> {
             options(entry);
@@ -218,7 +322,7 @@ final class ShelfScreen {
                 super.onInitializeAccessibilityNodeInfo(host, info);
                 info.setClassName(Button.class.getName());
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        AccessibilityNodeInfo.ACTION_LONG_CLICK, "Действия с книгой"));
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK, UiLanguage.text(R.string.shelf_book_actions)));
             }
         });
 
@@ -247,9 +351,13 @@ final class ShelfScreen {
         tile.addView(name, title);
         TextView type = text(entry.format(), 12, appearance.muted, false);
         type.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams details = new LinearLayout.LayoutParams(-1, -2);
-        details.topMargin = dp(2);
-        tile.addView(type, details);
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(type, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton more = actionIcon(R.drawable.ic_ui_more, UiLanguage.text(R.string.shelf_a11y_actions, entry.title()));
+        more.setOnClickListener(view -> options(entry));
+        actions.addView(more, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        tile.addView(actions, new LinearLayout.LayoutParams(-1, -2));
         return tile;
     }
 
@@ -259,10 +367,10 @@ final class ShelfScreen {
             return;
         }
         String[] tracks = new String[entry.tracks.size()];
-        for (int i = 0; i < tracks.length; i++) tracks[i] = entry.tracks.get(i).name;
+        for (int i = 0; i < tracks.length; i++) tracks[i] = entry.tracks.get(i).displayName();
         new AlertDialog.Builder(activity).setTitle(entry.title())
                 .setItems(tracks, (dialog, index) -> openTrack(entry.tracks.get(index)))
-                .setNegativeButton("Закрыть", null).show();
+                .setNegativeButton(UiLanguage.text(R.string.shelf_close), null).show();
     }
 
     private void openTrack(ShelfFiles.Item item) {
@@ -285,15 +393,20 @@ final class ShelfScreen {
 
     private void options(Entry entry) {
         new AlertDialog.Builder(activity).setTitle(entry.title())
-                .setItems(new String[]{"Открыть", "Убрать с полки"}, (dialog, selected) -> {
+                .setItems(new String[]{UiLanguage.text(R.string.shelf_open), UiLanguage.text(R.string.shelf_remove)}, (dialog, selected) -> {
                     if (selected == 0) open(entry);
                     else {
                         List<Uri> uris = new ArrayList<>();
                         for (ShelfFiles.Item item : entry.tracks) uris.add(item.uri);
                         ShelfFiles.forgetAll(activity, uris);
-                        if (grid != null) renderGrid();
+                        allEntries = entries(ShelfFiles.items(activity));
+                        if (grid != null) {
+                            clearEmptyShelfControls();
+                            renderChips();
+                            renderGrid();
+                        }
                     }
-                }).setNegativeButton("Отмена", null).show();
+                }).setNegativeButton(UiLanguage.text(R.string.shelf_cancel), null).show();
     }
 
     private void scheduleCovers() {
@@ -388,14 +501,14 @@ final class ShelfScreen {
                 String stem = first.name.substring(0, first.name.length() - extension.length() - 1).trim();
                 if (!stem.isEmpty()) return stem;
             }
-            return first.name;
+            return first.displayName();
         }
 
         String format() {
             Set<String> formats = new LinkedHashSet<>();
             for (ShelfFiles.Item track : tracks) formats.add(formatName(track));
             String label = String.join(" / ", formats);
-            return tracks.size() == 1 ? label : label + " · треков " + tracks.size();
+            return tracks.size() == 1 ? label : UiLanguage.text(R.string.shelf_tracks, label, tracks.size());
         }
     }
 
@@ -420,7 +533,7 @@ final class ShelfScreen {
             case "text/plain": return "TXT";
             case "text/html": return "HTML";
             case "application/zip": return "ZIP";
-            default: return item.audio() ? "Аудио" : "Файл";
+            default: return item.audio() ? UiLanguage.text(R.string.shelf_audio) : UiLanguage.text(R.string.shelf_file);
         }
     }
 

@@ -1,5 +1,7 @@
 package ru.knigotor;
 
+import static ru.knigotor.UiLanguage.text;
+
 import ru.knigotor.core.Inpx;
 
 import java.util.ArrayList;
@@ -58,7 +60,7 @@ final class DownloadOptions {
         List<Candidate> eligible = candidates(hits, audio, routable);
         if (eligible.isEmpty()) return Collections.emptyList();
         if (audio) {
-            return Collections.singletonList(new Choice("Аудиокнига", "", sorted(eligible, ""),
+            return Collections.singletonList(new Choice(text(R.string.book_audio_book), "", sorted(eligible, ""),
                     MainActivity.Format.ORIGINAL));
         }
 
@@ -107,9 +109,9 @@ final class DownloadOptions {
 
     private static String formatLabel(String extension) {
         switch (extension) {
-            case "": return "Исходный файл";
+            case "": return text(R.string.book_original_file);
             case "djvu": return "DjVu";
-            case "zip": return "ZIP (архив)";
+            case "zip": return text(R.string.book_zip_archive);
             default: return extension.toUpperCase(Locale.ROOT);
         }
     }

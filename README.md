@@ -1,69 +1,41 @@
-# Книготор
+# Booktor
 
-Автономный Android-каталог книжных BitTorrent-раздач с индексом INPX и архивами ZIP/ZIP64. Книготор импортирует раздачу, скачивает индекс, ищет книги по названию, автору и серии, а затем запрашивает только блоки, нужные для извлечения выбранной записи.
+[Читать по-русски](README.ru.md)
 
-## Использование
+Booktor is an Android app for browsing book catalogs and downloading individual books from BitTorrent archives. If a torrent includes an INPX index, Booktor can build a local catalog and fetch only the torrent pieces needed for the selected book instead of downloading the entire archive. It also supports OPDS catalogs.
 
-1. Выбери ZIP или файл `.torrent` кнопкой «Добавить архив или торрент». В «Настройки → Источники книг → Добавить источник» можно также ввести magnet-ссылку или адрес OPDS.
-2. Книги появляются в общем каталоге по мере готовности каждой библиотеки. Поиск по готовым торрент-источникам работает офлайн. В каталоге можно ограничить поиск одной библиотекой.
-3. Найди книгу и открой карточку. Одинаковые произведения одного автора объединяются. В «Скачать» есть все доступные форматы текста и аудиоверсия, если она найдена. FB2 можно сохранить в EPUB, TXT или исходном формате. Аудио сохраняется в исходном формате. На «Полке» видны скачанные файлы.
+## Quick start
 
-«Открытия» показывают подборки из подключённых торрент-библиотек. Можно переключаться между книгами и аудио. Подборка высоких оценок использует уже сохранённые оценки. На «Полке» можно отфильтровать текст и аудио, а главы новой многотрековой аудиокниги открываются из одной карточки.
+1. Install the APK from [GitHub Releases](https://github.com/LLLghost/KnigoTorrent/releases) or [build it from source](#build-from-source). The published 2.4.1 APK still appears as **Книготор** on Android.
+2. Open **Catalog (Каталог)**, tap **Add a source (Добавить источник)** or **+**, and select a ZIP file, torrent file, magnet link, or OPDS catalog.
+3. Find a book and open its details. Choose **Download book**, **Choose an edition**, or **Download collection**, then select the language, edition, or format as prompted. Downloaded books appear on the **Shelf (Полка)**.
 
-При скачивании Книготор подбирает подходящий источник. Он учитывает доступность файла, пометки о фрагментах и сильную разницу в размере сопоставимых файлов. При ошибке передачи приложение пробует другой подходящий экземпляр.
+The interface follows Android's primary language by default: Russian for Russian, English otherwise. Choose **Settings → App language** to override it. This does not change book titles or the languages of editions.
 
-На Android 10 и новее файлы сохраняются в «Загрузки/Книготор». На Android 8 и 9 путь для одного файла выбирается при сохранении. Сохранение аудиокниги из нескольких файлов доступно на Android 10 и новее.
+Indexing runs in the background while the app is minimized. Allow notifications when prompted to see indexing progress. Android can still limit background work; if indexing is interrupted, reopen Booktor to resume the saved queue.
 
-## Подключение сборников
+[User guide (Russian)](USAGE.md) · [Changelog (Russian)](CHANGELOG.md) · [Contributing (Russian)](CONTRIBUTING.md)
 
-Достаточно выбрать ZIP один раз. Книготор ищет `.torrent`, списки magnet и `.inpx` в папках и вложенных ZIP, объединяет связанные раздачи и автоматически ставит каталоги в очередь на индексацию. Если есть готовый INPX или отдельные файлы книг, например MP3, их можно проиндексировать офлайн. Сетевые индексы до трёх независимых библиотек загружаются параллельно через пиры. Статус виден в списке источников. Очередь возобновляется при следующем открытии приложения. В настройках можно повторить индексацию или выбрать другой INPX.
+## Requirements and limitations
 
-Приложение понимает ZIP/ZIP64, однотомный RAR4 и ISO 9660/Joliet. В RAR-источнике сначала ищется дополнение, затем базовый архив. Каталоги с INPX, расположенным глубже в ISO, читаются через оглавление образа. Для старых каталогов соответствие имён файлов в реальном INPX и полученных архивах зависит от выпуска. UDF без ISO 9660/Joliet, зашифрованный и многотомный RAR, а также RAR5 не поддерживаются.
+- Android 8.0+ (API 26) on **ARM64** or **x86-64**. On Android 8–9, you select the destination for a single file when saving it. Saving a multi-file audiobook requires Android 10 or later.
+- The default edition supports ZIP/ZIP64, ISO 9660/Joliet, and OPDS 1.2/2.0. The optional `rar` edition adds support for single-volume, unencrypted RAR4 archives. RAR5, multi-volume RAR, and encrypted RAR are not supported.
+- You can search imported torrent catalogs offline. Downloading a book that is not cached requires available peers. BitTorrent transfers whole pieces, so the transfer size can exceed the book size.
+- Booktor does not include books, catalogs, torrent files, or magnet links. Add only sources and materials you are allowed to use.
+- Online metadata lookup uses FantLab and Open Library. For details about network requests and OPDS authentication, see the [privacy notes (Russian)](SECURITY.md#приватность).
 
-OPDS 1.2 и 2.0 открываются как отдельные сетевые каталоги. Поддерживаются разделы, переходы между страницами и поиск, если сервер публикует соответствующую ссылку. Файлы берутся по ссылкам прямого скачивания. Для закрытого каталога можно указать Basic Auth.
+## Build from source
 
-Пункт «Конвертировать локальный FB2» в настройках работает офлайн. EPUB включает содержание, главы и поддерживаемые иллюстрации JPEG, PNG и GIF. Конвертер принимает FB2 до 32 МиБ.
-
-BitTorrent проверяет целые блоки. Для одной книги могут понадобиться блоки с оглавлением и данными записи. Размер зависит от раздачи, а доступность — от пиров. Книготор поддерживает блоки до 32 МиБ и повторно использует проверенные блоки из локального кэша. На время загрузки оставь приложение открытым.
-
-## Серии, авторы и выбор книг
-
-Карточка показывает обложку, автора, язык, жанр и доступные форматы, если эти данные есть. «Описание» раскрывается по нажатию, а порядок серии открывается отдельным экраном. Описание берётся из кэша, локально доступных блоков FB2 или онлайн-каталогов. При необходимости приложение запрашивает блоки раздачи с ограниченным временем ожидания. Найденное описание доступно офлайн.
-
-Книготор ищет обложки на ФантЛабе и в Open Library для открытой карточки и нескольких видимых книг в «Открытиях». Ранее загруженные обложки видны без интернета. Онлайн-поиск можно отключить в настройках.
-
-В серии показаны отдельные книги, издания одной книги объединяются. Позиции сортируются по номеру, а книги с неизвестным номером идут в конце. «Далее» указывает на следующую доступную часть. Сборники и дополнительные рассказы «Дневников Киллербота» по-прежнему доступны в поиске каталога. Для этого цикла используются названия и ISBN, проверенные по библиографии ФантЛаба, и порядок издателя. Редактирование номера и просмотр изданий доступны в меню серии. Имя автора открывает его книги, включая совместные работы.
-
-В «Фильтрах» можно совместить язык и жанр, отсортировать результаты по названию или автору. «Случайная книга» учитывает поиск и активные фильтры. Светлый, тёмный и системный режимы и три цветовые гаммы выбираются в настройках.
-
-Обновление сохраняет уже загруженный каталог. Порядок можно обновить через «Настройки → Источники книг → Выбрать индекс из раздачи».
-
-Карточка показывает языки изданий, найденных в подключённых источниках. При скачивании сначала выбирается язык, затем формат. Приложение перебирает источники в пределах выбранного языка. Для FB2 учитывается также язык, указанный в самом файле.
-
-Если повесть входит в подтверждённый сборник, карточка показывает его название и состав. Скачивание сохраняет весь сборник. Если поиск по точному названию повести не даёт результатов, каталог может показать подтверждённый сборник, который подходит под текущие фильтры.
-
-## Чёрный список и оценки
-
-В фильтрах можно исключить несколько жанров одновременно. Исключения учитываются при поиске, просмотре книг автора и выборе случайной книги. Книга скрывается, если в индексе у неё есть хотя бы один исключённый жанр.
-
-Выбери «Фильтры → Сортировка → По оценке». Кнопка «Подтянуть оценки» проверяет до 12 книг из текущей выборки за раз. Карточка автоматически ищет оценку, если её ещё нет в кэше. Загруженные оценки хранятся локально, сортируются от большей к меньшей, и книги без сопоставленной оценки идут следом. Оценка показывает источник и число голосов. Нажатие открывает страницу произведения.
-
-В «Настройках → Автообновление оценок» можно включить проверку небольшими порциями в фоне. Выбери любую сеть или только Wi‑Fi. Требование зарядки включается отдельно. Фоновая проверка отдаёт приоритет текущей выдаче и сохраняет прогресс обхода каталога.
-
-Основной источник — [ФантЛаб](https://fantlab.ru/), резервный — [Open Library](https://openlibrary.org/). Результаты сопоставляются по ISBN, если источник подтверждает издание, либо по названию и автору. В списке для сортировки оценка Open Library пересчитывается из пятибалльной шкалы в десятибалльную. В интерфейсе видна исходная шкала. Подборки не запрашивают весь торрент-каталог.
-
-Версия 2.3.1 устанавливается поверх Книготора 2.3.0 и предыдущих версий того же пакета и сохраняет каталоги, оценки, фильтры, метаданные и полку. Предыдущие версии 1.0–1.2 с другим пакетом продолжают устанавливаться отдельно.
-
-## Сборка
-
-Нужны JDK 17, Android SDK Platform 35 и Build Tools 35.0.0. Укажи путь к SDK через переменную окружения ANDROID_HOME или в local.properties. Собери APK командой:
+Install **JDK 17**, **Android SDK Platform 35**, and **Build Tools 35.0.0**. Set `ANDROID_HOME` or set `sdk.dir` in an untracked `local.properties` file. The first build needs internet access to fetch tools and dependencies, including JARs from FrostWire's Maven repository.
 
 ```sh
-./gradlew assembleDebug
+./gradlew assembleOpenSourceDebug
 ```
 
-Windows: `gradlew.bat assembleDebug`. APK появится в `app/build/outputs/apk/debug/`. Минимальная версия Android 8.0 (API 26), архитектуры arm64 и x86-64.
+On Windows, use `gradlew.bat assembleOpenSourceDebug`. The APK is in `app/build/outputs/apk/openSource/debug/`. This is a debug build, not a signed release.
 
-Параметр `-PparallelInstall` добавляет суффикс `.parallel` к идентификатору приложения для отдельной установки.
+For RAR4 support, run `assembleRarDebug`. Its APK is in `app/build/outputs/apk/rar/debug/`. The two editions use the same application ID by default. To install a build alongside the main app, add `-PparallelInstall`. See the [release checklist (Russian)](RELEASING.md#совместимость-с-предыдущими-apk) for update compatibility and package suffixes.
 
-Торрент-движок [jlibtorrent 2.0.12.9](https://github.com/frostwire/frostwire-jlibtorrent) использует libtorrent. Сборка загружает официальные JAR-файлы FrostWire. Указания об авторских правах для поставляемых компонентов находятся в `app/src/main/assets/THIRD_PARTY_NOTICES`.
+## License
+
+Booktor's own code is released under the [MIT License](LICENSE). Dependencies have their own licenses. The `openSource` edition excludes Junrar; the optional `rar` edition includes it under separate UnRAR terms. See the [dependency breakdown (Russian)](docs/dependencies.md) and the third-party notices in the source and APK.

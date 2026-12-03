@@ -5,8 +5,7 @@ import java.util.Locale;
 import java.util.Map;
 
 public final class FilterLabels {
-    private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
-    private static final Map<String, String> GENRES = genreNames();
+    private static final Map<String, Integer> GENRES = genreNames();
 
     private FilterLabels() {
     }
@@ -21,178 +20,179 @@ public final class FilterLabels {
             case "unknown":
             case "n/a":
             case "0":
-                return "Язык не указан";
+                return UiLanguage.text(R.string.filter_language_unspecified);
             case "mul":
-                return "Несколько языков";
+                return UiLanguage.text(R.string.filter_language_multiple);
             case "mis":
-                return "Прочие языки";
+                return UiLanguage.text(R.string.filter_language_other);
             case "zxx":
-                return "Без языкового содержания";
+                return UiLanguage.text(R.string.filter_language_no_content);
             default:
                 break;
         }
         Locale locale = Locale.forLanguageTag(tag);
-        String name = locale.getDisplayLanguage(RUSSIAN);
+        Locale displayLocale = UiLanguage.locale();
+        String name = locale.getDisplayLanguage(displayLocale);
         if (name.isEmpty() || name.equalsIgnoreCase(locale.getLanguage())) {
             return raw;
         }
-        String label = locale.getDisplayName(RUSSIAN);
-        return label.substring(0, 1).toUpperCase(RUSSIAN) + label.substring(1);
+        String label = locale.getDisplayName(displayLocale);
+        return label.substring(0, 1).toUpperCase(displayLocale) + label.substring(1);
     }
 
     public static String genre(String code) {
         String raw = code == null ? "" : code.trim();
         if (raw.isEmpty() || "unknown".equalsIgnoreCase(raw)) {
-            return "Жанр не указан";
+            return UiLanguage.text(R.string.filter_genre_unspecified);
         }
-        String label = GENRES.get(raw.toLowerCase(Locale.ROOT));
-        return label == null ? raw : label;
+        Integer label = GENRES.get(raw.toLowerCase(Locale.ROOT));
+        return label == null ? raw : UiLanguage.text(label);
     }
 
     // Codes from the FictionBook schema and extensions used in Flibusta catalogs.
     // https://github.com/gribuser/fb2/blob/master/FictionBookGenres.xsd
-    private static Map<String, String> genreNames() {
-        Map<String, String> names = new HashMap<>();
-        label(names, "Фантастика", "sf_etc");
-        label(names, "Научная фантастика", "sf", "sf_science_fiction");
-        label(names, "Космическая фантастика", "sf_space");
-        label(names, "Космоопера", "sf_space_opera");
-        label(names, "Альтернативная история", "sf_history", "alternative_history");
-        label(names, "Социальная фантастика", "sf_social");
-        label(names, "Боевая фантастика", "sf_action");
-        label(names, "Детективная фантастика", "sf_detective");
-        label(names, "Эпическая фантастика", "sf_epic");
-        label(names, "Героическая фантастика", "sf_heroic");
-        label(names, "Юмористическая фантастика", "sf_humor");
-        label(names, "Ироническая фантастика", "sf_irony");
-        label(names, "Киберпанк", "sf_cyberpunk", "cyberpunk");
-        label(names, "Стимпанк", "sf_stimpank", "sf_steampunk");
-        label(names, "Постапокалипсис", "sf_postapocalyptic");
-        label(names, "ЛитРПГ", "sf_litrpg", "litrpg");
-        label(names, "Ужасы", "sf_horror");
-        label(names, "Мистика", "sf_mystic");
-        label(names, "Попаданцы", "popadancy", "popadanec", "sf_popadancy");
-        label(names, "Хроноопера", "hronoopera");
-        label(names, "Зарубежная фантастика", "foreign_sf");
-        label(names, "Фэнтези", "sf_fantasy", "fantasy");
-        label(names, "Городское фэнтези", "sf_fantasy_city", "city_fantasy");
-        label(names, "Боевое фэнтези", "fantasy_fight");
-        label(names, "Юмористическое фэнтези", "humor_fantasy");
-        label(names, "Ироническое фэнтези", "sf_fantasy_irony");
-        label(names, "Историческое фэнтези", "historical_fantasy");
-        label(names, "Мифологическое фэнтези", "fairy_fantasy");
-        label(names, "Русское фэнтези", "russian_fantasy");
-        label(names, "Зарубежное фэнтези", "foreign_fantasy");
-        label(names, "Технофэнтези", "sf_technofantasy");
-        label(names, "Фэнтези о драконах", "dragon_fantasy");
-        label(names, "Фэнтези о волшебниках", "magician_book");
-        label(names, "Книги о вампирах", "vampire_book");
-        label(names, "Современная сказка", "modern_tale");
+    private static Map<String, Integer> genreNames() {
+        Map<String, Integer> names = new HashMap<>();
+        label(names, R.string.filter_genre_sf_etc, "sf_etc");
+        label(names, R.string.filter_genre_sf, "sf", "sf_science_fiction");
+        label(names, R.string.filter_genre_sf_space, "sf_space");
+        label(names, R.string.filter_genre_sf_space_opera, "sf_space_opera");
+        label(names, R.string.filter_genre_sf_history, "sf_history", "alternative_history");
+        label(names, R.string.filter_genre_sf_social, "sf_social");
+        label(names, R.string.filter_genre_sf_action, "sf_action");
+        label(names, R.string.filter_genre_sf_detective, "sf_detective");
+        label(names, R.string.filter_genre_sf_epic, "sf_epic");
+        label(names, R.string.filter_genre_sf_heroic, "sf_heroic");
+        label(names, R.string.filter_genre_sf_humor, "sf_humor");
+        label(names, R.string.filter_genre_sf_irony, "sf_irony");
+        label(names, R.string.filter_genre_sf_cyberpunk, "sf_cyberpunk", "cyberpunk");
+        label(names, R.string.filter_genre_sf_stimpank, "sf_stimpank", "sf_steampunk");
+        label(names, R.string.filter_genre_sf_postapocalyptic, "sf_postapocalyptic");
+        label(names, R.string.filter_genre_sf_litrpg, "sf_litrpg", "litrpg");
+        label(names, R.string.filter_genre_sf_horror, "sf_horror");
+        label(names, R.string.filter_genre_sf_mystic, "sf_mystic");
+        label(names, R.string.filter_genre_popadancy, "popadancy", "popadanec", "sf_popadancy");
+        label(names, R.string.filter_genre_hronoopera, "hronoopera");
+        label(names, R.string.filter_genre_foreign_sf, "foreign_sf");
+        label(names, R.string.filter_genre_sf_fantasy, "sf_fantasy", "fantasy");
+        label(names, R.string.filter_genre_sf_fantasy_city, "sf_fantasy_city", "city_fantasy");
+        label(names, R.string.filter_genre_fantasy_fight, "fantasy_fight");
+        label(names, R.string.filter_genre_humor_fantasy, "humor_fantasy");
+        label(names, R.string.filter_genre_sf_fantasy_irony, "sf_fantasy_irony");
+        label(names, R.string.filter_genre_historical_fantasy, "historical_fantasy");
+        label(names, R.string.filter_genre_fairy_fantasy, "fairy_fantasy");
+        label(names, R.string.filter_genre_russian_fantasy, "russian_fantasy");
+        label(names, R.string.filter_genre_foreign_fantasy, "foreign_fantasy");
+        label(names, R.string.filter_genre_sf_technofantasy, "sf_technofantasy");
+        label(names, R.string.filter_genre_dragon_fantasy, "dragon_fantasy");
+        label(names, R.string.filter_genre_magician_book, "magician_book");
+        label(names, R.string.filter_genre_vampire_book, "vampire_book");
+        label(names, R.string.filter_genre_modern_tale, "modern_tale");
 
-        label(names, "Детективы", "detective");
-        label(names, "Классические детективы", "det_classic");
-        label(names, "Исторические детективы", "det_history");
-        label(names, "Криминальные детективы", "det_crime");
-        label(names, "Полицейские детективы", "det_police");
-        label(names, "Иронические детективы", "det_irony");
-        label(names, "Политические детективы", "det_political");
-        label(names, "Шпионские детективы", "det_espionage");
-        label(names, "Крутые детективы", "det_hard");
-        label(names, "Уютные детективы", "det_cozy");
-        label(names, "Зарубежные детективы", "foreign_detective");
-        label(names, "Боевики", "det_action", "action");
-        label(names, "Зарубежные боевики", "foreign_action");
-        label(names, "Триллеры", "thriller");
-        label(names, "Психологические триллеры", "thriller_psychological");
-        label(names, "Приключения", "adventure", "adventures");
-        label(names, "Прочие приключения", "adventur");
-        label(names, "Исторические приключения", "adv_history");
-        label(names, "Морские приключения", "adv_maritime");
-        label(names, "Вестерны", "adv_western");
-        label(names, "Книги о путешествиях", "adv_geo");
-        label(names, "Природа и животные", "adv_animal");
-        label(names, "Зарубежные приключения", "foreign_adventure");
+        label(names, R.string.filter_genre_detective, "detective");
+        label(names, R.string.filter_genre_det_classic, "det_classic");
+        label(names, R.string.filter_genre_det_history, "det_history");
+        label(names, R.string.filter_genre_det_crime, "det_crime");
+        label(names, R.string.filter_genre_det_police, "det_police");
+        label(names, R.string.filter_genre_det_irony, "det_irony");
+        label(names, R.string.filter_genre_det_political, "det_political");
+        label(names, R.string.filter_genre_det_espionage, "det_espionage");
+        label(names, R.string.filter_genre_det_hard, "det_hard");
+        label(names, R.string.filter_genre_det_cozy, "det_cozy");
+        label(names, R.string.filter_genre_foreign_detective, "foreign_detective");
+        label(names, R.string.filter_genre_det_action, "det_action", "action");
+        label(names, R.string.filter_genre_foreign_action, "foreign_action");
+        label(names, R.string.filter_genre_thriller, "thriller");
+        label(names, R.string.filter_genre_thriller_psychological, "thriller_psychological");
+        label(names, R.string.filter_genre_adventure, "adventure", "adventures");
+        label(names, R.string.filter_genre_adventur, "adventur");
+        label(names, R.string.filter_genre_adv_history, "adv_history");
+        label(names, R.string.filter_genre_adv_maritime, "adv_maritime");
+        label(names, R.string.filter_genre_adv_western, "adv_western");
+        label(names, R.string.filter_genre_adv_geo, "adv_geo");
+        label(names, R.string.filter_genre_adv_animal, "adv_animal");
+        label(names, R.string.filter_genre_foreign_adventure, "foreign_adventure");
 
-        label(names, "Проза", "prose");
-        label(names, "Современная проза", "prose_contemporary");
-        label(names, "Классическая проза", "prose_classic");
-        label(names, "Русская классика", "prose_rus_classic");
-        label(names, "Советская классика", "prose_su_classics");
-        label(names, "Историческая проза", "prose_history");
-        label(names, "Военная проза", "prose_military");
-        label(names, "Зарубежная проза", "foreign_prose");
-        label(names, "Современная русская проза", "russian_contemporary");
-        label(names, "Современная зарубежная проза", "foreign_contemporary",
+        label(names, R.string.filter_genre_prose, "prose");
+        label(names, R.string.filter_genre_prose_contemporary, "prose_contemporary");
+        label(names, R.string.filter_genre_prose_classic, "prose_classic");
+        label(names, R.string.filter_genre_prose_rus_classic, "prose_rus_classic");
+        label(names, R.string.filter_genre_prose_su_classics, "prose_su_classics");
+        label(names, R.string.filter_genre_prose_history, "prose_history");
+        label(names, R.string.filter_genre_prose_military, "prose_military");
+        label(names, R.string.filter_genre_foreign_prose, "foreign_prose");
+        label(names, R.string.filter_genre_russian_contemporary, "russian_contemporary");
+        label(names, R.string.filter_genre_foreign_contemporary, "foreign_contemporary",
                 "foreign_contemporary_lit");
-        label(names, "Магический реализм", "prose_magic");
-        label(names, "Контркультура", "prose_counter");
-        label(names, "Готические романы", "gothic_novel");
-        label(names, "Романы", "roman", "novel");
-        label(names, "Романы и повести", "great_story");
-        label(names, "Зарубежные романы", "foreign_novel");
-        label(names, "Повести", "narrative");
-        label(names, "Рассказы", "short_story", "prose_short");
-        label(names, "Рассказы и новеллы", "story");
-        label(names, "Эссе", "essay", "essays");
-        label(names, "Драма", "drama");
-        label(names, "Драматургия", "dramaturgy");
-        label(names, "Поэзия", "poetry");
-        label(names, "Античная литература", "antique_ant");
-        label(names, "Старинная литература", "antique");
-        label(names, "Мифы и легенды", "antique_myths", "folklore");
+        label(names, R.string.filter_genre_prose_magic, "prose_magic");
+        label(names, R.string.filter_genre_prose_counter, "prose_counter");
+        label(names, R.string.filter_genre_gothic_novel, "gothic_novel");
+        label(names, R.string.filter_genre_roman, "roman", "novel");
+        label(names, R.string.filter_genre_great_story, "great_story");
+        label(names, R.string.filter_genre_foreign_novel, "foreign_novel");
+        label(names, R.string.filter_genre_narrative, "narrative");
+        label(names, R.string.filter_genre_short_story, "short_story", "prose_short");
+        label(names, R.string.filter_genre_story, "story");
+        label(names, R.string.filter_genre_essay, "essay", "essays");
+        label(names, R.string.filter_genre_drama, "drama");
+        label(names, R.string.filter_genre_dramaturgy, "dramaturgy");
+        label(names, R.string.filter_genre_poetry, "poetry");
+        label(names, R.string.filter_genre_antique_ant, "antique_ant");
+        label(names, R.string.filter_genre_antique, "antique");
+        label(names, R.string.filter_genre_antique_myths, "antique_myths", "folklore");
 
-        label(names, "Любовные романы", "love");
-        label(names, "Современные любовные романы", "love_contemporary");
-        label(names, "Исторические любовные романы", "love_history");
-        label(names, "Короткие любовные романы", "love_short");
-        label(names, "Остросюжетные любовные романы", "love_detective");
-        label(names, "Любовная фантастика", "love_sf");
-        label(names, "Любовное фэнтези", "love_fantasy");
-        label(names, "Зарубежные любовные романы", "foreign_love");
-        label(names, "Эротика", "love_erotica");
-        label(names, "Детская литература", "children");
-        label(names, "Детская проза", "child_prose");
-        label(names, "Детская фантастика", "child_sf");
-        label(names, "Детские детективы", "child_det");
-        label(names, "Детские приключения", "child_adv");
-        label(names, "Сказки", "child_tale");
-        label(names, "Детские стихи", "child_verse");
-        label(names, "Развивающие книги для детей", "child_education");
-        label(names, "Юмор", "humor");
-        label(names, "Юмористическая проза", "humor_prose");
-        label(names, "Анекдоты", "humor_anecdote");
-        label(names, "Юмористические стихи", "humor_verse");
-        label(names, "Самиздат", "network_literature");
-        label(names, "Фанфики", "fanfiction");
-        label(names, "Комиксы", "comics");
+        label(names, R.string.filter_genre_love, "love");
+        label(names, R.string.filter_genre_love_contemporary, "love_contemporary");
+        label(names, R.string.filter_genre_love_history, "love_history");
+        label(names, R.string.filter_genre_love_short, "love_short");
+        label(names, R.string.filter_genre_love_detective, "love_detective");
+        label(names, R.string.filter_genre_love_sf, "love_sf");
+        label(names, R.string.filter_genre_love_fantasy, "love_fantasy");
+        label(names, R.string.filter_genre_foreign_love, "foreign_love");
+        label(names, R.string.filter_genre_love_erotica, "love_erotica");
+        label(names, R.string.filter_genre_children, "children");
+        label(names, R.string.filter_genre_child_prose, "child_prose");
+        label(names, R.string.filter_genre_child_sf, "child_sf");
+        label(names, R.string.filter_genre_child_det, "child_det");
+        label(names, R.string.filter_genre_child_adv, "child_adv");
+        label(names, R.string.filter_genre_child_tale, "child_tale");
+        label(names, R.string.filter_genre_child_verse, "child_verse");
+        label(names, R.string.filter_genre_child_education, "child_education");
+        label(names, R.string.filter_genre_humor, "humor");
+        label(names, R.string.filter_genre_humor_prose, "humor_prose");
+        label(names, R.string.filter_genre_humor_anecdote, "humor_anecdote");
+        label(names, R.string.filter_genre_humor_verse, "humor_verse");
+        label(names, R.string.filter_genre_network_literature, "network_literature");
+        label(names, R.string.filter_genre_fanfiction, "fanfiction");
+        label(names, R.string.filter_genre_comics, "comics");
 
-        label(names, "Документальная литература", "nonfiction");
-        label(names, "Зарубежная документальная литература", "foreign_desc");
-        label(names, "Биографии и мемуары", "nonf_biography");
-        label(names, "Публицистика", "nonf_publicism", "publicism");
-        label(names, "Литературная критика", "nonf_criticism");
-        label(names, "Наука и образование", "science", "sci_education");
-        label(names, "Научно-популярная литература", "sci_popular");
-        label(names, "История", "sci_history");
-        label(names, "Философия", "sci_philosophy");
-        label(names, "Психология", "psy_generic", "psychology");
-        label(names, "Саморазвитие", "psy_personal");
-        label(names, "Медицина", "sci_medicine");
-        label(names, "Техническая литература", "sci_tech");
-        label(names, "Компьютеры", "computers");
-        label(names, "Программирование", "comp_programming");
-        label(names, "Бизнес", "business", "popular_business");
-        label(names, "Религия", "religion", "religiya", "relig");
-        label(names, "Кулинария", "home_cooking");
-        label(names, "Справочная литература", "reference");
-        label(names, "Словари", "ref_dict");
-        label(names, "Энциклопедии", "ref_encyc");
-        label(names, "Периодика", "periodic", "newspapers");
-        label(names, "Прочее", "other", "not_genred");
+        label(names, R.string.filter_genre_nonfiction, "nonfiction");
+        label(names, R.string.filter_genre_foreign_desc, "foreign_desc");
+        label(names, R.string.filter_genre_nonf_biography, "nonf_biography");
+        label(names, R.string.filter_genre_nonf_publicism, "nonf_publicism", "publicism");
+        label(names, R.string.filter_genre_nonf_criticism, "nonf_criticism");
+        label(names, R.string.filter_genre_science, "science", "sci_education");
+        label(names, R.string.filter_genre_sci_popular, "sci_popular");
+        label(names, R.string.filter_genre_sci_history, "sci_history");
+        label(names, R.string.filter_genre_sci_philosophy, "sci_philosophy");
+        label(names, R.string.filter_genre_psy_generic, "psy_generic", "psychology");
+        label(names, R.string.filter_genre_psy_personal, "psy_personal");
+        label(names, R.string.filter_genre_sci_medicine, "sci_medicine");
+        label(names, R.string.filter_genre_sci_tech, "sci_tech");
+        label(names, R.string.filter_genre_computers, "computers");
+        label(names, R.string.filter_genre_comp_programming, "comp_programming");
+        label(names, R.string.filter_genre_business, "business", "popular_business");
+        label(names, R.string.filter_genre_religion, "religion", "religiya", "relig");
+        label(names, R.string.filter_genre_home_cooking, "home_cooking");
+        label(names, R.string.filter_genre_reference, "reference");
+        label(names, R.string.filter_genre_ref_dict, "ref_dict");
+        label(names, R.string.filter_genre_ref_encyc, "ref_encyc");
+        label(names, R.string.filter_genre_periodic, "periodic", "newspapers");
+        label(names, R.string.filter_genre_other, "other", "not_genred");
         return names;
     }
 
-    private static void label(Map<String, String> names, String label, String... codes) {
+    private static void label(Map<String, Integer> names, int label, String... codes) {
         for (String code : codes) {
             names.put(code, label);
         }

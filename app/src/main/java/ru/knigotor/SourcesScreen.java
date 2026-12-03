@@ -60,22 +60,22 @@ final class SourcesScreen extends LinearLayout {
         addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         ImageButton backButton = new ImageButton(context);
-        backButton.setContentDescription("Назад");
+        backButton.setContentDescription(UiLanguage.text(R.string.source_back));
         backButton.setScaleType(ImageView.ScaleType.CENTER);
         backButton.setImageDrawable(new Icon(Mark.BACK, appearance.accent));
         backButton.setBackground(ripple(Color.TRANSPARENT, appearance.ripple, 24));
         backButton.setOnClickListener(view -> back.run());
         header.addView(backButton, new LayoutParams(dp(48), dp(48)));
 
-        TextView title = text("Источники", 25, appearance.ink);
+        TextView title = text(UiLanguage.text(R.string.source_heading), 25, appearance.ink);
         title.setTypeface(Appearance.serif());
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         LayoutParams titleParams = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1);
         titleParams.setMarginStart(dp(1));
         header.addView(title, titleParams);
 
-        retryButton = button("Повторить", 13, appearance.accent, Color.TRANSPARENT, appearance.ripple);
-        retryButton.setContentDescription("Повторить индексацию источников");
+        retryButton = button(UiLanguage.text(R.string.source_retry), 13, appearance.accent, Color.TRANSPARENT, appearance.ripple);
+        retryButton.setContentDescription(UiLanguage.text(R.string.source_retry_index));
         retryButton.setVisibility(View.GONE);
         retryButton.setOnClickListener(view -> retry.run());
         LayoutParams retryParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -125,7 +125,7 @@ final class SourcesScreen extends LinearLayout {
         footer.setLayoutParams(new AbsListView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        String action = "Добавить источник";
+        String action = UiLanguage.text(R.string.source_add);
         Button button = button(action, 16, appearance.buttonInk, appearance.accent, appearance.buttonRipple);
         SpannableString withIcon = new SpannableString("  " + action);
         Icon plus = new Icon(Mark.ADD, appearance.buttonInk);
@@ -232,7 +232,7 @@ final class SourcesScreen extends LinearLayout {
             SourceRegistry.Source item = getItem(position);
             if (item == null) {
                 if (recycled instanceof TextView) return recycled;
-                TextView empty = text("Подключённых источников пока нет.", 14, appearance.muted);
+                TextView empty = text(UiLanguage.text(R.string.source_empty), 14, appearance.muted);
                 empty.setPadding(dp(3), dp(12), dp(3), dp(8));
                 return empty;
             }
@@ -291,7 +291,7 @@ final class SourcesScreen extends LinearLayout {
 
         void bind(SourceRegistry.Source source, String description) {
             String type = source.opds() ? "OPDS" : source.parts.isEmpty() && source.magnets.isEmpty()
-                    && !source.localIndices.isEmpty() ? "INPX" : "Торрент";
+                    && !source.localIndices.isEmpty() ? "INPX" : UiLanguage.text(R.string.source_torrent);
             String detail = TextUtils.isEmpty(description) || type.equalsIgnoreCase(description)
                     ? type : type + " · " + description;
             name.setText(source.name);

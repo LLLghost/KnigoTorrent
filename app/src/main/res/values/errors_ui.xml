@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="error_opds_password_protect">Could not protect the OPDS password. Check that the Android Keystore is available.</string>
+    <string name="error_opds_password_read">Could not read the saved OPDS password. If this happens again, add the catalog again.</string>
+    <string name="error_opds_url">Enter an HTTP or HTTPS catalog URL.</string>
+    <string name="error_opds_https">An OPDS source with a username or password must use HTTPS.</string>
+    <string name="error_opds_username_colon">The username cannot contain a colon.</string>
+    <string name="error_opds_username">An OPDS password requires a username. Add the catalog again.</string>
+    <string name="error_opds_access">The server denied access. Check your sign-in details.</string>
+    <string name="error_torrent_magnet_invalid">Enter a valid magnet link.</string>
+    <string name="error_torrent_magnet_id">The magnet link does not contain a valid torrent ID.</string>
+    <string name="error_torrent_magnet_v1">Importing a magnet link requires a BitTorrent v1 ID (btih).</string>
+    <string name="error_torrent_magnet_peers">Could not fetch magnet metadata. Check the connection and peer availability.</string>
+    <string name="error_torrent_no_data">The download stopped: peers are missing the requested piece or are not sending data.</string>
+    <string name="error_torrent_v1">Use a BitTorrent v1 or hybrid v1/v2 torrent file.</string>
+    <string name="error_torrent_piece_limit">This version supports torrent pieces up to 32 MiB.</string>
+    <string name="error_torrent_bad_file">The torrent file is damaged or unsupported.</string>
+    <string name="error_torrent_no_sources">No torrent files, INPX files, or magnet links found.</string>
+    <string name="error_torrent_input_size">The source file is empty or larger than 128 MiB.</string>
+    <string name="error_inpx_no_entries">The INPX catalog does not contain any .inp entries.</string>
+    <string name="error_rar_unavailable">This build cannot extract RAR files. Use the build with RAR support.</string>
+    <string name="error_rar_encrypted">The RAR archive is encrypted.</string>
+    <string name="error_rar_multipart">Multi-volume RAR archives are not supported.</string>
+    <string name="error_rar_v5">This archive requires RAR5, but only RAR4 is supported.</string>
+    <string name="error_zip_encrypted">The ZIP entry is encrypted.</string>
+    <string name="error_iso_udf">This image uses UDF only. Selective reads require ISO 9660 or Joliet.</string>
+</resources>

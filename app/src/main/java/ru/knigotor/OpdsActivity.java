@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Insets;
@@ -48,6 +49,7 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -65,10 +67,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public final class OpdsActivity extends Activity {
-    public static final String EXTRA_URL = "ru.knigotor.opds.URL";
-    public static final String EXTRA_NAME = "ru.knigotor.opds.NAME";
-    public static final String EXTRA_USERNAME = "ru.knigotor.opds.USERNAME";
-    public static final String EXTRA_PASSWORD = "ru.knigotor.opds.PASSWORD";
+    static final String EXTRA_SOURCE_ID = "ru.knigotor.opds.SOURCE_ID";
 
     private static final int SAVE_DOCUMENT = 1;
     private static final int MAX_CONVERSION_FB2 = 32 * 1024 * 1024;
@@ -100,27 +99,59 @@ public final class OpdsActivity extends Activity {
     private FeedAdapter adapter;
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(UiLanguage.wrap(base));
+    }
+
+    @Override
     protected void onCreate(Bundle state) {
         appearance = Appearance.resolve(this);
         setTheme(appearance.themeResource());
         super.onCreate(state);
-        sourceName = nonBlank(getIntent().getStringExtra(EXTRA_NAME), "OPDS-каталог");
+        SourceRegistry registry = SourceRegistry.get(this);
+        SourceRegistry.Source source = registry.find(getIntent().getStringExtra(EXTRA_SOURCE_ID));
+        sourceName = source == null ? UiLanguage.text(R.string.opds_catalog) : nonBlank(source.name, UiLanguage.text(R.string.opds_catalog));
         buildView();
-        try {
-            startUri = new URI(nonBlank(getIntent().getStringExtra(EXTRA_URL), ""));
-            if (!("https".equalsIgnoreCase(startUri.getScheme()) || "http".equalsIgnoreCase(startUri.getScheme()))
-                    || startUri.getHost() == null || startUri.getUserInfo() != null) {
-                throw new IllegalArgumentException();
-            }
-            credentials = new OpdsClient.Credentials(startUri, getIntent().getStringExtra(EXTRA_USERNAME),
-                    getIntent().getStringExtra(EXTRA_PASSWORD));
-        } catch (Exception invalidSource) {
-            status("Некорректный адрес OPDS-каталога.", true, false, null, null);
+        if (source == null || !source.opds()) {
+            status(UiLanguage.text(R.string.source_disconnected), true, false, null, null);
             reloadButton.setEnabled(false);
             return;
         }
-        restoreExport(state);
-        if (pendingExport == null) openFeed(startUri, sourceName, false);
+        prepareSource(registry, source.id, state);
+    }
+
+    private void prepareSource(SourceRegistry registry, String sourceId, Bundle state) {
+        Job job = new Job(() -> prepareSource(registry, sourceId, state));
+        start(job, UiLanguage.text(R.string.opds_checking_settings), UiLanguage.text(R.string.opds_settings_read_failed), task -> {
+            try {
+                SourceRegistry.Source source = registry.find(sourceId);
+                if (source == null || !source.opds()) throw new IOException(UiLanguage.text(R.string.source_disconnected));
+                URI endpoint = new URI(source.url);
+                return new PreparedSource(endpoint, new OpdsClient.Credentials(
+                        endpoint, source.username, registry.opdsPassword(sourceId)));
+            } catch (IOException | IllegalArgumentException invalidSource) {
+                throw new LoadError(UiErrors.describe(invalidSource.getMessage(),
+                        UiLanguage.text(R.string.opds_settings_read_failed)));
+            } catch (URISyntaxException invalidAddress) {
+                throw new LoadError(UiLanguage.text(R.string.opds_address_invalid));
+            }
+        }, prepared -> {
+            startUri = prepared.uri;
+            credentials = prepared.credentials;
+            restoreExport(state);
+            updateButtons();
+            if (pendingExport == null) openFeed(startUri, sourceName, false);
+        }, null);
+    }
+
+    private static final class PreparedSource {
+        final URI uri;
+        final OpdsClient.Credentials credentials;
+
+        PreparedSource(URI uri, OpdsClient.Credentials credentials) {
+            this.uri = uri;
+            this.credentials = credentials;
+        }
     }
 
     @Override
@@ -175,7 +206,7 @@ public final class OpdsActivity extends Activity {
         header.setPadding(dp(14), dp(8), dp(16), dp(8));
         Button back = button("←", false);
         back.setTextSize(23);
-        back.setContentDescription("Назад");
+        back.setContentDescription(UiLanguage.text(R.string.source_back));
         back.setOnClickListener(view -> onBackPressed());
         header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(52)));
 
@@ -195,12 +226,12 @@ public final class OpdsActivity extends Activity {
 
         reloadButton = button("⟳", false);
         reloadButton.setTextSize(24);
-        reloadButton.setContentDescription("Обновить каталог");
+        reloadButton.setContentDescription(UiLanguage.text(R.string.opds_reload));
         reloadButton.setOnClickListener(view -> reload());
         header.addView(reloadButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(header);
 
-        searchButton = button("Поиск в каталоге", false);
+        searchButton = button(UiLanguage.text(R.string.opds_search_catalog), false);
         searchButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         searchButton.setPadding(dp(16), 0, dp(16), 0);
         searchButton.setTextColor(appearance.ink);
@@ -256,7 +287,7 @@ public final class OpdsActivity extends Activity {
     private void openFeed(URI uri, String fallback, boolean push) {
         if (uri == null) return;
         Job job = new Job(() -> openFeed(uri, fallback, push));
-        start(job, "Открываю каталог…", "Не удалось открыть OPDS-каталог.",
+        start(job, UiLanguage.text(R.string.opds_opening), UiLanguage.text(R.string.opds_open_failed),
                 task -> OpdsClient.read(uri, credentials), feed -> accept(uri, fallback, push, feed), null);
     }
 
@@ -277,7 +308,7 @@ public final class OpdsActivity extends Activity {
         OpdsClient.Link next = current == null ? null : current.next();
         if (next == null) return;
         Job job = new Job(this::nextPage);
-        start(job, "Загружаю следующую страницу…", "Не удалось загрузить следующую страницу.",
+        start(job, UiLanguage.text(R.string.opds_loading_next), UiLanguage.text(R.string.opds_next_failed),
                 task -> OpdsClient.read(next.uri, credentials), feed -> {
                     if (page != current) return;
                     current.first = list.getFirstVisiblePosition();
@@ -304,20 +335,20 @@ public final class OpdsActivity extends Activity {
         EditText field = new EditText(this);
         field.setSingleLine(true);
         field.setTextColor(appearance.ink);
-        field.setHint("Название или автор");
+        field.setHint(UiLanguage.text(R.string.opds_search_hint));
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         LinearLayout body = column();
         body.setPadding(dp(22), 0, dp(22), dp(8));
         body.addView(field, new LinearLayout.LayoutParams(-1, -2));
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Поиск в каталоге")
+                .setTitle(UiLanguage.text(R.string.opds_search_catalog))
                 .setView(body)
-                .setPositiveButton("Найти", null)
-                .setNegativeButton("Отмена", null).create();
+                .setPositiveButton(UiLanguage.text(R.string.opds_find), null)
+                .setNegativeButton(UiLanguage.text(R.string.opds_cancel), null).create();
         Runnable submit = () -> {
             String query = field.getText().toString().trim();
             if (query.isEmpty()) {
-                field.setError("Напиши, что искать.");
+                field.setError(UiLanguage.text(R.string.opds_query_required));
                 return;
             }
             dialog.dismiss();
@@ -336,11 +367,11 @@ public final class OpdsActivity extends Activity {
 
     private void find(OpdsClient.Feed feed, String query) {
         Job job = new Job(() -> find(feed, query));
-        start(job, "Ищу книги…", "Не удалось выполнить поиск в этом каталоге.", task -> {
+        start(job, UiLanguage.text(R.string.opds_searching), UiLanguage.text(R.string.opds_search_failed), task -> {
             URI search = OpdsClient.searchUri(feed, query, credentials);
-            if (search == null) throw new LoadError("Каталог не предоставил адрес поиска.");
+            if (search == null) throw new LoadError(UiLanguage.text(R.string.opds_search_unavailable));
             return new SearchResult(search, OpdsClient.read(search, credentials));
-        }, result -> accept(result.uri, "Поиск", true, result.feed), null);
+        }, result -> accept(result.uri, UiLanguage.text(R.string.opds_search), true, result.feed), null);
     }
 
     private void refresh(boolean restoreScroll) {
@@ -353,7 +384,7 @@ public final class OpdsActivity extends Activity {
         boolean hasRows = adapter.getCount() > 0;
         list.setVisibility(hasRows ? View.VISIBLE : View.GONE);
         empty.setVisibility(hasRows ? View.GONE : View.VISIBLE);
-        empty.setText(page == null ? "" : "В этом разделе пока ничего нет.");
+        empty.setText(page == null ? "" : UiLanguage.text(R.string.opds_empty_section));
         if (hasRows) {
             list.setSelectionFromTop(restoreScroll ? page.first : 0, restoreScroll ? page.top : 0);
         }
@@ -362,7 +393,7 @@ public final class OpdsActivity extends Activity {
     private void updateButtons() {
         boolean ready = working == null && pendingExport == null;
         searchButton.setEnabled(ready);
-        reloadButton.setEnabled(ready);
+        reloadButton.setEnabled(ready && startUri != null);
     }
 
     private void openEntry(OpdsClient.Entry entry) {
@@ -380,7 +411,7 @@ public final class OpdsActivity extends Activity {
         LinearLayout hero = column();
         hero.setPadding(dp(17), dp(18), dp(17), dp(18));
         hero.setBackground(appearance.hero(dp(18), dp(1)));
-        TextView bookTitle = text(nonBlank(entry.title, "Книга"), 27, appearance.heroInk, false);
+        TextView bookTitle = text(nonBlank(entry.title, UiLanguage.text(R.string.opds_book)), 27, appearance.heroInk, false);
         bookTitle.setTypeface(Appearance.serif());
         if (Build.VERSION.SDK_INT >= 28) bookTitle.setAccessibilityHeading(true);
         hero.addView(bookTitle);
@@ -390,7 +421,7 @@ public final class OpdsActivity extends Activity {
         body.addView(hero, new LinearLayout.LayoutParams(-1, -2));
 
         if (!entry.summary.isEmpty()) {
-            TextView label = text("Аннотация", 19, appearance.ink, false);
+            TextView label = text(UiLanguage.text(R.string.opds_summary), 19, appearance.ink, false);
             label.setTypeface(Appearance.serif());
             if (Build.VERSION.SDK_INT >= 28) label.setAccessibilityHeading(true);
             addTop(body, label, 16);
@@ -411,18 +442,18 @@ public final class OpdsActivity extends Activity {
             addTop(body, download, index == 0 ? 14 : 6);
         }
         if (entry.navigation != null && entry.navigation.uri != null) {
-            Button browse = button("Открыть раздел", false);
+            Button browse = button(UiLanguage.text(R.string.opds_open_section), false);
             browse.setOnClickListener(view -> {
                 if (details != null) details.dismiss();
                 openFeed(entry.navigation.uri, entry.title, true);
             });
             addTop(body, browse, 7);
         } else if (offers.isEmpty()) {
-            addTop(body, text("Каталог не даёт файлы для скачивания этой записи.", 14, appearance.muted, false), 8);
+            addTop(body, text(UiLanguage.text(R.string.opds_no_downloads), 14, appearance.muted, false), 8);
         }
 
         details = new AlertDialog.Builder(this)
-                .setView(scroll).setNegativeButton("Закрыть", null).create();
+                .setView(scroll).setNegativeButton(UiLanguage.text(R.string.opds_close), null).create();
         details.show();
     }
 
@@ -434,9 +465,9 @@ public final class OpdsActivity extends Activity {
             formats.add(link.format.toUpperCase(Locale.ROOT));
             if (!link.hasRel("http://opds-spec.org/acquisition/sample")) sampleOnly = false;
         }
-        if (formats.isEmpty()) return entry.audio ? "Аудиокнига" : "";
+        if (formats.isEmpty()) return entry.audio ? UiLanguage.text(R.string.opds_audiobook) : "";
         String listed = TextUtils.join(" · ", formats);
-        return sampleOnly ? listed + " · Фрагмент" : listed;
+        return sampleOnly ? UiLanguage.text(R.string.opds_format_sample, listed) : listed;
     }
 
     private List<Acquisition> acquisitions(OpdsClient.Entry entry) {
@@ -453,7 +484,7 @@ public final class OpdsActivity extends Activity {
             if (fb2 && !sample && (convertible == null || "fb2".equals(format))) convertible = link;
             nativeEpub |= "epub".equals(format) && !sample;
             nativeTxt |= "txt".equals(format) && !sample;
-            String base = (sample ? "Скачать фрагмент · " : "Скачать ") + format.toUpperCase(Locale.ROOT);
+            String base = UiLanguage.text(sample ? R.string.opds_download_sample : R.string.opds_download, format.toUpperCase(Locale.ROOT));
             if (usedLabels.contains(base) && !link.title.isEmpty()) base += " · " + link.title;
             String label = base;
             for (int suffix = 2; !usedLabels.add(label); suffix++) label = base + " (" + suffix + ")";
@@ -461,10 +492,10 @@ public final class OpdsActivity extends Activity {
         }
 
         if (convertible != null && !nativeEpub) {
-            result.add(0, new Acquisition(convertible, "epub", "application/epub+zip", "Скачать EPUB", true, false));
+            result.add(0, new Acquisition(convertible, "epub", "application/epub+zip", UiLanguage.text(R.string.opds_download, "EPUB"), true, false));
         }
         if (convertible != null && !nativeTxt) {
-            result.add(new Acquisition(convertible, "txt", "text/plain", "Скачать TXT", true, false));
+            result.add(new Acquisition(convertible, "txt", "text/plain", UiLanguage.text(R.string.opds_download, "TXT"), true, false));
         }
         result.sort((left, right) -> Integer.compare(left.priority(), right.priority()));
         return result;
@@ -473,8 +504,8 @@ public final class OpdsActivity extends Activity {
     private void acquire(String title, Acquisition acquisition) {
         String name = fileName(title, acquisition.format);
         Job job = new Job(() -> acquire(title, acquisition));
-        start(job, "Начинаю загрузку…", "Не удалось скачать файл из OPDS-каталога.",
-                task -> saveAcquisition(acquisition, name, nonBlank(title, "Книга"), task), this::exportComplete,
+        start(job, UiLanguage.text(R.string.opds_download_starting), UiLanguage.text(R.string.opds_download_failed),
+                task -> saveAcquisition(acquisition, name, nonBlank(title, UiLanguage.text(R.string.opds_book)), task), this::exportComplete,
                 export -> remove(export.file));
     }
 
@@ -497,7 +528,7 @@ public final class OpdsActivity extends Activity {
             }
             checkInterrupted();
             if (Build.VERSION.SDK_INT >= 29) {
-                task.report("Сохраняю файл…");
+                task.report(UiLanguage.text(R.string.opds_saving));
                 Uri saved = publishDownload(name, acquisition.mime, output -> {
                     try (InputStream input = new FileInputStream(prepared)) {
                         copy(input, output, Long.MAX_VALUE);
@@ -525,14 +556,14 @@ public final class OpdsActivity extends Activity {
                 fb2 = File.createTempFile("opds-unpack-", ".fb2", getCacheDir());
                 unpackFb2(original, fb2);
             }
-            task.report("Конвертирую в " + acquisition.format.toUpperCase(Locale.ROOT) + "…");
+            task.report(UiLanguage.text(R.string.opds_converting, acquisition.format.toUpperCase(Locale.ROOT)));
             try (OutputStream output = new FileOutputStream(prepared)) {
                 if ("epub".equals(acquisition.format)) Fb2Converter.toEpub(fb2, output);
                 else Fb2Converter.toText(fb2, output);
             } catch (InterruptedIOException e) {
                 throw e;
             } catch (IOException e) {
-                throw new LoadError("Не удалось конвертировать этот FB2. Можно скачать оригинал.");
+                throw new LoadError(UiLanguage.text(R.string.opds_fb2_conversion_failed));
             }
         } finally {
             if (!fb2.equals(original)) remove(fb2);
@@ -546,11 +577,11 @@ public final class OpdsActivity extends Activity {
             for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements(); ) {
                 ZipEntry entry = entries.nextElement();
                 if (!entry.isDirectory() && entry.getName().toLowerCase(Locale.ROOT).endsWith(".fb2")) {
-                    if (book != null) throw new LoadError("В архиве несколько книг. Скачай оригинальный архив.");
+                    if (book != null) throw new LoadError(UiLanguage.text(R.string.opds_multiple_books_in_archive));
                     book = entry;
                 }
             }
-            if (book == null) throw new LoadError("В скачанном архиве нет файла FB2.");
+            if (book == null) throw new LoadError(UiLanguage.text(R.string.opds_fb2_missing));
             try (InputStream input = zip.getInputStream(book);
                  OutputStream output = new FileOutputStream(destination)) {
                 copy(input, output, MAX_CONVERSION_FB2);
@@ -562,7 +593,7 @@ public final class OpdsActivity extends Activity {
         DownloadOutput progress = new DownloadOutput(output, task, limit);
         OpdsClient.download(link, credentials, progress);
         checkInterrupted();
-        if (progress.size == 0) throw new LoadError("Сервер прислал пустой файл.");
+        if (progress.size == 0) throw new LoadError(UiLanguage.text(R.string.opds_empty_download));
     }
 
     private Uri publishDownload(String name, String mime, Writer writer) throws IOException {
@@ -573,18 +604,18 @@ public final class OpdsActivity extends Activity {
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
         Uri uri = getContentResolver().insert(collection, values);
-        if (uri == null) throw new LoadError("Не удалось создать файл в «Загрузках».");
+        if (uri == null) throw new LoadError(UiLanguage.text(R.string.opds_downloads_creation_failed));
         boolean published = false;
         try {
             try (OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
-                if (output == null) throw new LoadError("Android не открыл файл для записи.");
+                if (output == null) throw new LoadError(UiLanguage.text(R.string.opds_opening_for_write_failed));
                 writer.write(output);
             }
             checkInterrupted();
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (getContentResolver().update(uri, ready, null, null) != 1) {
-                throw new LoadError("Android не подтвердил сохранение файла.");
+                throw new LoadError(UiLanguage.text(R.string.opds_save_not_confirmed));
             }
             published = true;
             return uri;
@@ -601,7 +632,7 @@ public final class OpdsActivity extends Activity {
 
     private void exportComplete(Export export) {
         if (export.uri != null) {
-            status("Сохранено · " + export.name, false, false, "Открыть", () -> openFile(export));
+            status(UiLanguage.text(R.string.opds_saved, export.name), false, false, UiLanguage.text(R.string.opds_open), () -> openFile(export));
             return;
         }
         pendingExport = export;
@@ -612,12 +643,12 @@ public final class OpdsActivity extends Activity {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                     .putExtra(Intent.EXTRA_TITLE, export.name), SAVE_DOCUMENT);
-            status("Выбери папку для сохранения.", false, false, null, null);
+            status(UiLanguage.text(R.string.opds_choose_save_folder), false, false, null, null);
         } catch (ActivityNotFoundException error) {
             pendingExport = null;
             remove(export.file);
             updateButtons();
-            status("Android не нашёл приложение для сохранения файлов.", true, false, null, null);
+            status(UiLanguage.text(R.string.opds_save_picker_unavailable), true, false, null, null);
         }
     }
 
@@ -633,7 +664,7 @@ public final class OpdsActivity extends Activity {
         if (file.isFile()) {
             pendingExport = new Export(file, null, name, nonBlank(title, name), mime);
             updateButtons();
-            status("Выбери папку для сохранения.", false, false, null, null);
+            status(UiLanguage.text(R.string.opds_choose_save_folder), false, false, null, null);
         }
     }
 
@@ -654,12 +685,12 @@ public final class OpdsActivity extends Activity {
         Uri uri = data.getData();
         int granted = data.getFlags();
         Job job = new Job(null, () -> discardUnfinishedExport(export.file, uri));
-        start(job, "Сохраняю файл…", "Не удалось сохранить файл.", task -> {
+        start(job, UiLanguage.text(R.string.opds_saving), UiLanguage.text(R.string.opds_save_failed), task -> {
             boolean saved = false;
             try {
                 try (InputStream input = new FileInputStream(export.file);
                      OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
-                    if (output == null) throw new LoadError("Android не открыл файл для записи.");
+                    if (output == null) throw new LoadError(UiLanguage.text(R.string.opds_opening_for_write_failed));
                     copy(input, output, Long.MAX_VALUE);
                 }
                 checkInterrupted();
@@ -705,7 +736,7 @@ public final class OpdsActivity extends Activity {
             startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(export.uri, export.mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (ActivityNotFoundException | SecurityException error) {
-            Toast.makeText(this, "Android не нашёл приложение для этого формата. Файл сохранён.",
+            Toast.makeText(this, UiLanguage.text(R.string.opds_viewer_unavailable),
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -715,7 +746,7 @@ public final class OpdsActivity extends Activity {
         if (working != null || isFinishing() || isDestroyed()) return;
         working = job;
         updateButtons();
-        status(waiting, false, true, "Отмена", this::cancelJob);
+        status(waiting, false, true, UiLanguage.text(R.string.opds_cancel), this::cancelJob);
         io.execute(() -> {
             if (!job.enter()) {
                 if (job.beforeStartCancel != null) job.beforeStartCancel.run();
@@ -738,7 +769,7 @@ public final class OpdsActivity extends Activity {
                     if (working != job || isFinishing() || isDestroyed()) return;
                     working = null;
                     updateButtons();
-                    status(message, true, false, job.retry == null ? null : "Повторить", job.retry);
+                    status(message, true, false, job.retry == null ? null : UiLanguage.text(R.string.opds_retry), job.retry);
                 });
             } finally {
                 job.exit();
@@ -749,13 +780,13 @@ public final class OpdsActivity extends Activity {
     private static String safeFailure(Exception cause, String fallback) {
         if (cause instanceof LoadError) return cause.getMessage();
         if (cause instanceof InterruptedIOException && Thread.currentThread().isInterrupted()) {
-            return "Операция отменена.";
+            return UiLanguage.text(R.string.opds_canceled);
         }
         String message = cause.getMessage();
         if (message != null && HTTP_AUTH.matcher(message).find()) {
-            return "Каталог не разрешил доступ. Проверь логин и пароль.";
+            return UiLanguage.text(R.string.opds_auth_failed);
         }
-        return fallback;
+        return UiErrors.describeKnown(message, fallback);
     }
 
     private void cancelJob() {
@@ -763,7 +794,7 @@ public final class OpdsActivity extends Activity {
         Runnable retry = working.retry;
         stopJob();
         updateButtons();
-        status("Операция отменена.", false, false, retry == null ? null : "Повторить", retry);
+        status(UiLanguage.text(R.string.opds_canceled), false, false, retry == null ? null : UiLanguage.text(R.string.opds_retry), retry);
     }
 
     private void stopJob() {
@@ -837,7 +868,7 @@ public final class OpdsActivity extends Activity {
         int count;
         while ((count = input.read(buffer)) >= 0) {
             checkInterrupted();
-            if (count > limit - total) throw new LoadError("FB2 слишком велик для конвертации на телефоне.");
+            if (count > limit - total) throw new LoadError(UiLanguage.text(R.string.opds_fb2_conversion_size_limit));
             output.write(buffer, 0, count);
             total += count;
         }
@@ -1030,14 +1061,14 @@ public final class OpdsActivity extends Activity {
 
         private void progress(int length) throws IOException {
             checkInterrupted();
-            if (length > limit - size) throw new LoadError("FB2 слишком велик для конвертации на телефоне.");
+            if (length > limit - size) throw new LoadError(UiLanguage.text(R.string.opds_fb2_conversion_size_limit));
             size += length;
             long now = SystemClock.elapsedRealtime();
             if (now >= tick) {
                 tick = now + 500;
-                String received = size < 1024L * 1024L ? size / 1024L + " КиБ"
-                        : String.format(new Locale("ru"), "%.1f МиБ", size / 1048576.0);
-                task.report("Скачиваю · " + received);
+                String received = size < 1024L * 1024L ? UiLanguage.text(R.string.opds_size_kib, size / 1024L)
+                        : UiLanguage.text(R.string.opds_size_mib, size / 1048576.0);
+                task.report(UiLanguage.text(R.string.opds_downloading, received));
             }
         }
     }
@@ -1123,7 +1154,7 @@ public final class OpdsActivity extends Activity {
             if (item.group != null || item.more) {
                 TextView value = recycled instanceof TextView ? (TextView) recycled
                         : text("", 15, appearance.muted, true);
-                value.setText(item.more ? "Загрузить ещё" : item.group);
+                value.setText(item.more ? UiLanguage.text(R.string.opds_load_more) : item.group);
                 value.setTextColor(item.more ? appearance.accent : appearance.ink);
                 value.setTextSize(item.more ? 15 : 19);
                 value.setTypeface(item.more ? Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -1167,7 +1198,7 @@ public final class OpdsActivity extends Activity {
             }
             OpdsClient.Entry entry = item.entry;
             boolean navigation = !entry.publication && entry.acquisitions.isEmpty() && entry.navigation != null;
-            cell.title.setText(nonBlank(entry.title, navigation ? "Раздел" : "Книга"));
+            cell.title.setText(nonBlank(entry.title, navigation ? UiLanguage.text(R.string.opds_section) : UiLanguage.text(R.string.opds_book)));
             String formats = navigation ? "" : formatSummary(entry);
             String caption = !entry.author.isEmpty() && !formats.isEmpty() ? entry.author + " · " + formats
                     : nonBlank(entry.author, nonBlank(formats, entry.summary));

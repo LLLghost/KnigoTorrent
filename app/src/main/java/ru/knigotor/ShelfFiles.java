@@ -30,8 +30,7 @@ final class ShelfFiles {
         Item(Uri uri, String name, String mime, String coverTitle, String author, String language,
              String group, String groupTitle, int track) {
             this.uri = uri;
-            String filename = clean(name);
-            this.name = filename.isEmpty() ? "Книга" : filename;
+            this.name = clean(name);
             String type = clean(mime);
             this.mime = type.isEmpty() ? BookMedia.mime(BookMedia.extension(this.name)) : type;
             this.coverTitle = clean(coverTitle);
@@ -40,6 +39,10 @@ final class ShelfFiles {
             this.group = clean(group);
             this.groupTitle = clean(groupTitle);
             this.track = track;
+        }
+
+        String displayName() {
+            return name.isEmpty() ? UiLanguage.text(R.string.shelf_unnamed_book) : name;
         }
 
         boolean audio() {

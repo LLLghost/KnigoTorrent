@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Книготор</string>
+    <string name="app_name">Booktor</string>
 
     <color name="light_background">#F5F6ED</color>
     <color name="light_card">#E7EDDF</color>
