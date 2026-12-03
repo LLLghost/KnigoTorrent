@@ -178,6 +178,8 @@ public final class MainActivity extends Activity {
     private LinearLayout statusPanel;
     private LinearLayout statusActions;
     private ScrollView emptyPanel;
+    private LinearLayout emptyContent;
+    private ImageView emptyIcon;
     private Button emptyPrimary;
     private Button emptySecondary;
     private TextView emptyTitle;
@@ -480,8 +482,12 @@ public final class MainActivity extends Activity {
                 Insets system = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets keyboard = windowInsets.getInsets(WindowInsets.Type.ime());
                 view.setPadding(system.left, system.top, system.right, Math.max(system.bottom, keyboard.bottom));
-                keyboardVisible = windowInsets.isVisible(WindowInsets.Type.ime());
-                updateNavigationVisibility();
+                boolean imeVisible = windowInsets.isVisible(WindowInsets.Type.ime());
+                if (keyboardVisible != imeVisible) {
+                    keyboardVisible = imeVisible;
+                    updateNavigationVisibility();
+                    updateEmptyViewport();
+                }
                 return windowInsets;
             });
         }
@@ -537,7 +543,10 @@ public final class MainActivity extends Activity {
             }
         });
         search.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            if (action != EditorInfo.IME_ACTION_SEARCH) {
+                if (event == null || event.getKeyCode() != android.view.KeyEvent.KEYCODE_ENTER) return false;
+                if (event.getAction() != android.view.KeyEvent.ACTION_UP) return true;
+            }
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(search.getWindowToken(), 0);
             resetSearch(false);
@@ -616,10 +625,9 @@ public final class MainActivity extends Activity {
 
         emptyPanel = new ScrollView(this);
         emptyPanel.setFillViewport(true);
-        LinearLayout emptyContent = vertical();
+        emptyContent = vertical();
         emptyContent.setGravity(Gravity.CENTER);
-        emptyContent.setPadding(dp(24), dp(15), dp(24), dp(25));
-        ImageView emptyIcon = icon(R.drawable.ic_book, appearance.accent);
+        emptyIcon = icon(R.drawable.ic_book, appearance.accent);
         emptyIcon.setPadding(dp(14), dp(14), dp(14), dp(14));
         emptyIcon.setBackground(round(appearance.soft, 18, 0));
         emptyContent.addView(emptyIcon, new LinearLayout.LayoutParams(dp(58), dp(58)));
@@ -638,6 +646,7 @@ public final class MainActivity extends Activity {
         emptySecondary.setMinHeight(dp(48));
         addTop(emptyContent, emptySecondary, 4);
         emptyPanel.addView(emptyContent, new ScrollView.LayoutParams(-1, -2));
+        updateEmptyViewport();
         catalogPane.addView(emptyPanel, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(catalogPane, new LinearLayout.LayoutParams(-1, 0, 1));
         collectionPane = new ScrollView(this);
@@ -653,6 +662,13 @@ public final class MainActivity extends Activity {
         updateTab();
         root.setFocusableInTouchMode(true);
         root.requestFocus();
+    }
+
+    private void updateEmptyViewport() {
+        if (emptyContent == null || emptyIcon == null) return;
+        emptyIcon.setVisibility(keyboardVisible ? View.GONE : View.VISIBLE);
+        emptyContent.setGravity(keyboardVisible ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
+        emptyContent.setPadding(dp(24), dp(keyboardVisible ? 0 : 15), dp(24), dp(keyboardVisible ? 8 : 25));
     }
 
     private void updateNavigationVisibility() {
