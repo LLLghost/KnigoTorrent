@@ -1,7 +1,6 @@
 package ru.knigotor;
 
 import android.content.Context;
-import android.util.Log;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -156,22 +155,50 @@ final class RatingsPackDownload {
             }
         }
         long matched = 0;
+        boolean[] wrotePage = {false};
         Set<String> seen = new HashSet<>();
-        for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
-            if (!allowed.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
-            if (source.opds()) continue;
-            String key = CatalogStores.indexedKey(context, source);
-            if (key == null || !seen.add(key)) continue;
-            try {
-                matched += ratings.applyTo(CatalogStores.open(context, key), key, allowed, matching).matched;
-            } catch (InterruptedIOException interrupted) {
-                break;
-            } catch (IOException | RuntimeException ignored) {
-                Log.w("RatingsPackDownload", "Local catalog could not be updated");
+        try {
+            for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
+                checkAllowed(allowed);
+                if (source.opds()) continue;
+                String key = CatalogStores.indexedKey(context, source);
+                if (key == null || !seen.add(key)) continue;
+                OpenLibraryRatings.Projection projection = ratings.applyTo(
+                        CatalogStores.open(context, key), key, allowed, count -> {
+                            wrotePage[0] = true;
+                            matching.accept(count);
+                        });
+                matched += projection.matched;
+                checkAllowed(allowed);
+                if (!projection.completed) {
+                    // A source revision changed during matching. Leave this check incomplete
+                    // so the next run can retry against the already-installed pack.
+                    throw new IOException("Local ratings projection incomplete");
+                }
             }
+            checkAllowed(allowed);
+            return new Result(current, downloaded, matched);
+        } catch (InterruptedIOException interrupted) {
+            throw interrupted;
+        } catch (IOException | RuntimeException incomplete) {
+            throw new ProjectionIncompleteException(incomplete);
+        } finally {
+            // Projection commits each page independently. Already written scores
+            // are useful even if cancellation prevented checking the rest.
+            if (matched > 0 || wrotePage[0]) BackgroundRatings.scoresChanged();
         }
-        if (matched > 0) BackgroundRatings.scoresChanged();
-        return new Result(current, downloaded, matched);
+    }
+
+    static final class ProjectionIncompleteException extends IOException {
+        ProjectionIncompleteException(Throwable cause) {
+            super("Local ratings matching incomplete", cause);
+        }
+    }
+
+    private static void checkAllowed(BooleanSupplier allowed) throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted() || !allowed.getAsBoolean()) {
+            throw new InterruptedIOException();
+        }
     }
 
     private interface Bytes {

@@ -481,6 +481,26 @@ public final class SeriesOrder {
                 ? WORK_TITLES.getOrDefault(FIRST, Collections.emptyList()) : Collections.emptyList();
     }
 
+    /** A bibliographic position without assuming anything about the contents of the indexed file. */
+    public static int workPositionHint(Inpx.Book book) {
+        Work work = availabilityWork(book);
+        if (work == null || work.kind != Kind.BOOK) return 0;
+        Work standalone = work.standalone == null ? work : work.standalone;
+        return standalone.position == null ? 0 : standalone.position.intValue();
+    }
+
+    /** Bounded known series names, across languages and independent of local series tags. */
+    public static List<String> numberedBookTitles(Inpx.Book series) {
+        if (availabilityWork(series) != WHOLE_COLLECTION) return Collections.emptyList();
+        Set<String> titles = new LinkedHashSet<>();
+        for (Map.Entry<Work, List<String>> entry : WORK_TITLES.entrySet()) {
+            if (entry.getKey().kind == Kind.BOOK && entry.getKey().position != null) {
+                titles.addAll(entry.getValue());
+            }
+        }
+        return new ArrayList<>(titles);
+    }
+
     /** Positive cover number for a standalone candidate; never use the ordinal of a compilation. */
     public static BigDecimal seriesStartCandidate(Inpx.Book anchor, Inpx.Book book, String isbn) {
         if (isSeriesPlaceholder(book, isbn) || confirmedCollection(book, isbn) != null) return null;

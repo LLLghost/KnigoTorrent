@@ -35,7 +35,12 @@ public final class RatingsPackJobService extends JobService {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final Map<JobParameters, Future<?>> active = new HashMap<>();
+    // Start and stop parameters can be different parcels for the same JobScheduler job.
+    private final Map<Integer, Running> active = new HashMap<>();
+
+    private static final class Running {
+        Future<?> future;
+    }
 
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -97,23 +102,29 @@ public final class RatingsPackJobService extends JobService {
         BooleanSupplier allowed = () -> enabled(this) && !Thread.currentThread().isInterrupted()
                 && network.equals(manager.getActiveNetwork()) && safeWifi(manager.getNetworkCapabilities(network));
         if (!allowed.getAsBoolean()) return false;
-        Future<?> task = worker.submit(() -> {
-            boolean retry = false;
+        int jobId = parameters.getJobId();
+        Running run = new Running();
+        Running previous = active.put(jobId, run);
+        if (previous != null) previous.future.cancel(true);
+        run.future = worker.submit(() -> {
+            boolean retry = false, completed = false;
             try {
                 if (fresh(this)) return;
                 RatingsPackDownload.update(this, network::openConnection, allowed, n -> {}, n -> {});
-                if (allowed.getAsBoolean()) markChecked(this);
+                completed = allowed.getAsBoolean();
             } catch (IOException | RuntimeException error) {
                 retry = allowed.getAsBoolean();
-                Log.w("RatingsPackJobService", "No ratings update installed");
+                Log.w("RatingsPackJobService", "No ratings check completed");
             } finally {
-                final boolean reschedule = retry && parameters.getJobId() == FIRST;
+                final boolean reschedule = retry && jobId == FIRST;
+                final boolean succeeded = completed;
                 main.post(() -> {
-                    if (active.remove(parameters) != null) jobFinished(parameters, reschedule);
+                    if (!active.remove(jobId, run)) return;
+                    if (succeeded && allowed.getAsBoolean()) markChecked(this);
+                    jobFinished(parameters, reschedule);
                 });
             }
         });
-        active.put(parameters, task);
         return true;
     }
 
@@ -125,13 +136,13 @@ public final class RatingsPackJobService extends JobService {
     }
 
     @Override public boolean onStopJob(JobParameters parameters) {
-        Future<?> work = active.remove(parameters);
-        if (work != null) work.cancel(true);
+        Running work = active.remove(parameters.getJobId());
+        if (work != null) work.future.cancel(true);
         return work != null && enabled(this) && parameters.getJobId() == FIRST;
     }
 
     @Override public void onDestroy() {
-        for (Future<?> work : active.values()) work.cancel(true);
+        for (Running work : active.values()) work.future.cancel(true);
         active.clear();
         worker.shutdownNow();
         super.onDestroy();

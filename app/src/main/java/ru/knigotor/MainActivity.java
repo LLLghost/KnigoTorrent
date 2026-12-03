@@ -119,6 +119,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService details = Executors.newFixedThreadPool(2);
     private final ExecutorService annotations = Executors.newFixedThreadPool(2);
     private final ExecutorService ratingRequests = Executors.newFixedThreadPool(2);
+    private final ExecutorService ratingStatusRequests = Executors.newSingleThreadExecutor();
     private final ExecutorService offlineRatingRequests = Executors.newSingleThreadExecutor();
     private final ExecutorService onlineDiscoveryRequests = Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicInteger offlineRatingGeneration =
@@ -521,6 +522,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        ++cardRequest;
         if (auxiliaryPage != 0) {
             closeAuxiliary();
         } else if (tab == TAB_CATALOG && (!catalogParents.isEmpty() || !authorFilter.isEmpty())) {
@@ -557,6 +559,7 @@ public final class MainActivity extends Activity {
         details.shutdownNow();
         annotations.shutdownNow();
         ratingRequests.shutdownNow();
+        ratingStatusRequests.shutdownNow();
         offlineRatingRequests.shutdownNow();
         onlineDiscoveryRequests.shutdownNow();
         super.onDestroy();
@@ -828,6 +831,7 @@ public final class MainActivity extends Activity {
             target.setSelected(selected);
             target.setOnClickListener(view -> {
                 if (destination == tab) return;
+                ++cardRequest;
                 dismissKeyboard();
                 catalogParents.removeIf(parent -> parent.getInt("tab") != TAB_CATALOG);
                 restoreDiscoveryScroll = -1;
@@ -1163,6 +1167,7 @@ public final class MainActivity extends Activity {
 
     private void showSettings() {
         if (running != null) return;
+        ++cardRequest;
         dismissKeyboard();
         auxiliaryPage = PAGE_SETTINGS;
         updateTab();
@@ -1170,6 +1175,7 @@ public final class MainActivity extends Activity {
 
     private void showSources() {
         if (running != null) return;
+        ++cardRequest;
         dismissKeyboard();
         if (auxiliaryPage != PAGE_SOURCES) sourcesBack = auxiliaryPage;
         auxiliaryPage = PAGE_SOURCES;
@@ -1375,8 +1381,8 @@ public final class MainActivity extends Activity {
                 .setNeutralButton(R.string.ol_import, (close, which) -> pick(PICK_RATING_PACK))
                 .setPositiveButton(R.string.ol_download, (close, which) -> downloadRatingPack())
                 .show();
-        // Opening this dialog must never wait for a database migration, import or match pass.
-        ratingRequests.execute(() -> {
+        // Keep this short local read off both the main thread and the network rating queue.
+        ratingStatusRequests.execute(() -> {
             try {
                 OpenLibraryRatings.Snapshot state = OpenLibraryRatings.get(this).current();
                 post(() -> {
@@ -1404,6 +1410,7 @@ public final class MainActivity extends Activity {
                         count -> task.transfer(text(R.string.ol_import_progress, number(count))),
                         () -> task.update(text(R.string.ol_update_in_progress)),
                         count -> task.transfer(text(R.string.ol_matching, number(count))));
+                if (task.cancelled || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
                 RatingsPackJobService.markChecked(this);
                 task.success(result.downloaded
                         ? text(R.string.ol_done, result.snapshot.date, number(result.matched))
@@ -1412,7 +1419,8 @@ public final class MainActivity extends Activity {
                 if (task.cancelled || Thread.currentThread().isInterrupted()) {
                     throw new java.io.InterruptedIOException();
                 }
-                throw new IOException(text(R.string.ol_download_failed));
+                throw new IOException(text(unavailable instanceof RatingsPackDownload.ProjectionIncompleteException
+                        ? R.string.qa_rating_match_incomplete : R.string.ol_download_failed));
             }
         });
         if (running != null) running.importingRatings = true;
@@ -1437,10 +1445,13 @@ public final class MainActivity extends Activity {
                             () -> !task.cancelled, count ->
                                     task.transfer(text(R.string.ol_matching, number(count))));
                     matched += projection.matched;
+                    if (task.cancelled || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    if (!projection.completed) throw new IOException(text(R.string.qa_rating_match_incomplete));
                 }
             } finally {
                 refreshRatingList();
             }
+            if (task.cancelled || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
             task.success(text(R.string.ol_done, installed.date, number(matched)), this::scheduleOfflineRatings);
         });
         if (running != null) running.importingRatings = true;
@@ -2206,11 +2217,20 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         if (bookCard != null) bookCard.close();
         int request = ++cardRequest;
+        String requestedQuery = query;
         List<CatalogSearch.Source> connected = allSearchSources();
         details.execute(() -> {
             if (request != cardRequest) return;
             try {
                 CatalogSearch.Hit selected = seriesStart(connected, hit);
+                if (selected == null) {
+                    post(() -> {
+                        if (request == cardRequest && running == null && requestedQuery.equals(query)) {
+                            showStatus(text(R.string.qa_series_no_files), false, null);
+                        }
+                    });
+                    return;
+                }
                 List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, selected, bookDetails::isbn);
                 String hitLanguage = BookLanguages.key(selected.book.language);
                 List<CatalogSearch.Hit> sameLanguage = new ArrayList<>();
@@ -2221,7 +2241,9 @@ public final class MainActivity extends Activity {
                     if (BookMedia.convertible(candidate.book)) fb2.add(candidate);
                 }
                 CatalogSearch.Hit textAnchor = DownloadOptions.preferred(fb2.isEmpty() ? sameLanguage : fb2, false, null);
-                CatalogSearch.Hit anchor = textAnchor != null ? textAnchor : DownloadOptions.preferred(sameLanguage, true, null);
+                CatalogSearch.Hit audioAnchor = DownloadOptions.preferred(sameLanguage, true, null);
+                CatalogSearch.Hit anchor = BookMedia.audio(selected.book) && audioAnchor != null
+                        ? audioAnchor : textAnchor != null ? textAnchor : audioAnchor;
                 if (anchor == null) anchor = selected;
                 Inpx.Book anchorBook = anchor.book;
                 CatalogSearch.Source seriesSource = anchor.source;
@@ -2229,7 +2251,7 @@ public final class MainActivity extends Activity {
                 boolean needsMetadata = database(key).needsMetadataBackfill(key);
                 BookCardDialog.WorkChoices options = workChoices(connected, variants, anchorBook, key);
                 post(() -> {
-                    if (request != cardRequest || running != null) return;
+                    if (request != cardRequest || running != null || !requestedQuery.equals(query)) return;
                     bookCard = new BookCardDialog(this, appearance,
                             (book, result) -> requestSeries(key, book, result),
                             (book, progress, result) -> requestAnnotation(seriesSource.sourceId, key, book, progress, result),
@@ -2244,7 +2266,7 @@ public final class MainActivity extends Activity {
                 });
             } catch (RuntimeException error) {
                 post(() -> {
-                    if (request == cardRequest && running == null) {
+                    if (request == cardRequest && running == null && requestedQuery.equals(query)) {
                         showStatus(safeMessage(error, text(R.string.main_could_not_open_this_book_s_source)), true, null);
                     }
                 });
@@ -2253,40 +2275,61 @@ public final class MainActivity extends Activity {
     }
 
     private CatalogSearch.Hit seriesStart(List<CatalogSearch.Source> sources, CatalogSearch.Hit hit) {
-        if (!SeriesOrder.isSeriesPlaceholder(hit.book, bookDetails.isbn(hit.sourceKey, hit.book))) return hit;
+        String anchorIsbn = bookDetails.isbn(hit.sourceKey, hit.book);
+        boolean series = SeriesOrder.isSeriesPlaceholder(hit.book, anchorIsbn);
+        boolean ambiguous = !series && SeriesOrder.knownBookNumber(hit.book, anchorIsbn) == 0
+                && SeriesOrder.confirmedCollection(hit.book, anchorIsbn) == null
+                && !SeriesOrder.previewTitleAliases(hit.book).isEmpty();
+        if (!series && !ambiguous) return hit;
+
+        List<String> aliases = series ? SeriesOrder.numberedBookTitles(hit.book) : SeriesOrder.previewTitleAliases(hit.book);
         List<String> titles = new ArrayList<>();
-        for (String title : SeriesOrder.firstBookTitles(hit.book)) {
-            String normalized = CatalogDb.normalize(title);
-            if (!normalized.isEmpty() && !titles.contains(normalized)) titles.add(normalized);
+        for (String title : aliases) {
+            String key = CatalogDb.normalize(title);
+            if (!key.isEmpty() && !titles.contains(key)) titles.add(key);
         }
+        boolean known = !aliases.isEmpty();
         String language = BookLanguages.key(hit.book.language);
         int media = BookMedia.audio(hit.book) ? 2 : 1;
         CatalogSearch.Source bestSource = null;
         Inpx.Book best = null;
         BigDecimal order = null;
-        boolean verified = false;
+        int confidence = -1;
+        int targetPosition = SeriesOrder.workPositionHint(hit.book);
         for (CatalogSearch.Source source : sources) {
             List<Inpx.Book> matches = new ArrayList<>(source.database.booksInSeries(source.sourceKey, hit.book, 120, 0));
             for (CatalogDb.RankedRow row : source.database.collectionTitleRows(source.sourceKey, titles, media,
                     Collections.emptySet())) matches.add(row.book);
             for (Inpx.Book book : matches) {
-                if (!language.equals(BookLanguages.key(book.language))
-                        || BookMedia.audio(book) != BookMedia.audio(hit.book)) continue;
+                if (BookMedia.audio(book) != BookMedia.audio(hit.book)) continue;
+                boolean sameLanguage = language.equals(BookLanguages.key(book.language));
+                // Local series labels are not cross-language identifiers; known series titles are.
+                if (!known && !sameLanguage) continue;
                 String isbn = bookDetails.isbn(source.sourceKey, book);
-                BigDecimal position = SeriesOrder.seriesStartCandidate(hit.book, book, isbn);
-                if (position == null) continue;
-                boolean identified = SeriesOrder.knownBookNumber(book, isbn) > 0;
+                if (SeriesOrder.confirmedCollection(book, isbn) != null || WorkIdentity.of(source.sourceKey, book).collection) continue;
+                int verifiedPosition = SeriesOrder.knownBookNumber(book, isbn);
+                BigDecimal position;
+                if (ambiguous) {
+                    if (verifiedPosition != targetPosition || verifiedPosition <= 0) continue;
+                    position = BigDecimal.valueOf(verifiedPosition);
+                } else {
+                    position = SeriesOrder.seriesStartCandidate(hit.book, book, isbn);
+                    if (position == null) continue;
+                }
+                // At the same position a verified standalone file wins before language is considered.
+                // In particular a Russian series label must not force an unverified same-title FB2.
+                int rank = (verifiedPosition > 0 ? 2 : 0) + (sameLanguage ? 1 : 0);
                 if (best == null || position.compareTo(order) < 0
-                        || (position.compareTo(order) == 0 && identified && !verified)) {
+                        || (position.compareTo(order) == 0 && rank > confidence)) {
                     bestSource = source;
                     best = book;
                     order = position;
-                    verified = identified;
+                    confidence = rank;
                 }
             }
         }
-        return best == null ? hit : CatalogSearch.hit(bestSource, best,
-                bestSource.database.rating(bestSource.sourceKey, best));
+        if (best == null) return series ? null : hit;
+        return CatalogSearch.hit(bestSource, best, bestSource.database.rating(bestSource.sourceKey, best));
     }
 
     private Runnable requestEditionEvidence(String sourceId, String key, Inpx.Book book,
@@ -2396,7 +2439,10 @@ public final class MainActivity extends Activity {
         }
         String title = edition != null ? edition.title : first.workTitle;
         String contents = edition == null ? "" : String.join(" · ", edition.contents);
-        return new BookCardDialog.WorkChoices(title, languages, bookDetails.isbn(key, book), collections, contents);
+        String isbn = bookDetails.isbn(key, book);
+        boolean unverified = edition == null && SeriesOrder.needsEditionEvidence(book)
+                && SeriesOrder.knownBookNumber(book, isbn) <= 0;
+        return new BookCardDialog.WorkChoices(title, languages, isbn, collections, contents, unverified);
     }
 
     private List<BookCardDialog.LanguageChoice> languageChoices(List<CatalogSearch.Hit> variants,

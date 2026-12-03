@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="book_a11y_collection_options">Варианты сборника «%1$s». %2$s</string>
+    <string name="book_a11y_download_format">Скачать %1$s</string>
+    <string name="book_a11y_download_format_size">Скачать %1$s, %2$s</string>
+    <string name="book_a11y_file_languages">Языки файлов: %1$s. Выбрать язык.</string>
+    <string name="book_change_download_edition">Сменить издание</string>
+    <string name="book_direct_file_languages">Язык файла</string>
+    <string name="book_download_file_anyway">Всё равно скачать файл</string>
+    <string name="book_file_edition_unknown">По каталогу нельзя определить, содержит ли файл только это произведение или весь сборник.</string>
+    <string name="book_formats_in_collection">См. варианты сборника</string>
+    <string name="book_languages_in_collection">См. сборники ниже</string>
+    <string name="book_only_collections_available">Доступно только в сборниках</string>
+    <string name="book_open_saved_file">Открыть сохранённый файл</string>
+    <string name="book_unverified_edition_option">%1$s · издание не подтверждено</string>
+    <string name="book_unverified_edition_title">Издание не подтверждено</string>
+    <string name="book_view_file_options">Варианты файла</string>
     <string name="book_a11y_download_change_edition">Язык скачивания: %1$s. Изменить издание.</string>
     <string name="book_a11y_download_change_language">Язык скачивания: %1$s. Изменить язык.</string>
     <string name="book_already_on_shelf">Файл уже на полке</string>

@@ -239,10 +239,7 @@ final class ShelfScreen {
         List<Entry> results = new ArrayList<>();
         for (Entry item : allEntries) {
             if (filter != 0 && item.audio() != (filter == 2)) continue;
-            ShelfFiles.Item first = item.tracks.get(0);
-            if (UiCopy.matchesAll(query, item.title() + " " + first.coverTitle + " " + first.author)) {
-                results.add(item);
-            }
+            if (item.matches(query)) results.add(item);
         }
         if (results.isEmpty()) {
             empty(allEntries.isEmpty(), !query.isEmpty());
@@ -492,6 +489,16 @@ final class ShelfScreen {
         final List<ShelfFiles.Item> tracks = new ArrayList<>();
 
         boolean audio() { return tracks.get(0).audio(); }
+
+        boolean matches(String query) {
+            if (query.isEmpty()) return true;
+            String title = title();
+            for (ShelfFiles.Item track : tracks) {
+                if (UiCopy.matchesAll(query, title + " " + track.coverTitle + " "
+                        + track.author + " " + track.name)) return true;
+            }
+            return false;
+        }
 
         String title() {
             ShelfFiles.Item first = tracks.get(0);

@@ -8,7 +8,7 @@
     <string name="opds_canceled">Operation canceled.</string>
     <string name="opds_catalog">OPDS catalog</string>
     <string name="opds_checking_settings">Checking catalog settings…</string>
-    <string name="opds_choose_save_folder">Choose a folder to save the file.</string>
+    <string name="opds_choose_save_folder">Choose where to save the file.</string>
     <string name="opds_close">Close</string>
     <string name="opds_converting">Converting to %1$s…</string>
     <string name="opds_download">Download %1$s</string>

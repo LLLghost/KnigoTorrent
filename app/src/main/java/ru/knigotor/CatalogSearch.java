@@ -311,6 +311,11 @@ public final class CatalogSearch {
                                                BiFunction<String, Inpx.Book, String> isbn) {
         String cachedIsbn = SeriesOrder.mayBeCollection(book) ? isbn.apply(anchorSourceKey, book) : null;
         int part = SeriesOrder.knownBookNumber(book, cachedIsbn);
+        // A file may be ambiguous while the work this title refers to still has
+        // separately confirmed editions containing it. Never offer the unverified file as a collection.
+        if (part <= 0 && SeriesOrder.confirmedCollection(book, cachedIsbn) == null) {
+            part = SeriesOrder.workPositionHint(book);
+        }
         return collectEditions(sources, part, isbn, null, null);
     }
 

@@ -4,4 +4,6 @@
     <string name="series_edition_explanation">Под этим названием есть и отдельная книга, и сборник. Чтобы их различить, нужно проверить выбранный файл.</string>
     <string name="series_edition_checking">Проверяю выбранный файл…</string>
     <string name="series_edition_unconfirmed">В выбранном файле не удалось найти данные, подтверждающие издание. По-прежнему можно посмотреть список книг серии.</string>
+    <string name="qa_series_no_files">Отдельных книг этой серии в каталогах не нашлось. Попробуй найти конкретную книгу или сборник.</string>
+    <string name="qa_rating_match_incomplete">Пакет установлен, но сопоставление книг не завершилось. Повтори попытку, чтобы продолжить.</string>
 </resources>

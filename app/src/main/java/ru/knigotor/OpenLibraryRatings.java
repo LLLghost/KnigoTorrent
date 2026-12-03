@@ -315,6 +315,8 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
             TorrentRanges.checkInterrupted();
             List<CatalogDb.RankedRow> page = catalog.discoveryWindow(sourceKey, lastId + 1, PAGE_SIZE);
             if (page.isEmpty()) {
+                TorrentRanges.checkInterrupted();
+                if (!allowed.getAsBoolean()) return new Projection(written, false);
                 return new Projection(written, catalog.finishOfflineRatings(sourceKey, state.revision, snapshot.token));
             }
             List<Match> matches = match(db, page);

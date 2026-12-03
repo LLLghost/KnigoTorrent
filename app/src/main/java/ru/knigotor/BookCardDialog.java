@@ -23,6 +23,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
@@ -120,6 +121,10 @@ final class BookCardDialog {
             return !text.isEmpty() || audio != null;
         }
 
+        boolean actionable() {
+            return downloadable() || openSaved != null;
+        }
+
         String name() {
             return FilterLabels.language(language);
         }
@@ -131,6 +136,7 @@ final class BookCardDialog {
         final String isbn;
         final List<CollectionChoice> collections;
         final String collectionContents;
+        final boolean unverifiedEdition;
 
         WorkChoices(String displayTitle, List<LanguageChoice> languages, String isbn) {
             this(displayTitle, languages, isbn, Collections.emptyList(), "");
@@ -138,11 +144,21 @@ final class BookCardDialog {
 
         WorkChoices(String displayTitle, List<LanguageChoice> languages, String isbn,
                     List<CollectionChoice> collections, String collectionContents) {
+            this(displayTitle, languages, isbn, collections, collectionContents, false);
+        }
+
+        WorkChoices(String displayTitle, List<LanguageChoice> languages, String isbn,
+                    List<CollectionChoice> collections, String collectionContents, boolean unverifiedEdition) {
             this.displayTitle = displayTitle;
-            this.languages = Collections.unmodifiableList(new ArrayList<>(languages));
+            List<LanguageChoice> available = new ArrayList<>();
+            for (LanguageChoice language : languages) if (language.actionable()) available.add(language);
+            this.languages = Collections.unmodifiableList(available);
             this.isbn = isbn;
-            this.collections = Collections.unmodifiableList(new ArrayList<>(collections));
+            List<CollectionChoice> bundles = new ArrayList<>();
+            for (CollectionChoice collection : collections) if (collection.choice.actionable()) bundles.add(collection);
+            this.collections = Collections.unmodifiableList(bundles);
             this.collectionContents = collectionContents == null ? "" : collectionContents;
+            this.unverifiedEdition = unverifiedEdition;
         }
     }
 
@@ -192,6 +208,11 @@ final class BookCardDialog {
                     || (choices.displayTitle != null && COLLECTION_NOTE.matcher(choices.displayTitle).find())
                     || (series != null && series.current != null
                     && series.current.kind == SeriesOrder.Kind.COLLECTION);
+        }
+
+        boolean unverifiedEdition() {
+            return !collection() && (choices.unverifiedEdition
+                    || "edition".equals(BookRatings.blockedReason(book, choices.isbn)));
         }
 
         String title() {
@@ -543,10 +564,12 @@ final class BookCardDialog {
             downloadButton.setBackground(new RippleDrawable(ColorStateList.valueOf(appearance.buttonRipple),
                     shape(appearance.accent, 18, 0), null));
             downloadButton.setFocusable(true);
+            accessibilityButton(downloadButton);
             downloadButton.setOnClickListener(view -> {
                 if (bookRoute.loadingChoices) return;
                 LanguageChoice selected = bookRoute.language();
-                if (selected != null && selected.openSaved != null) selected.openSaved.run();
+                if (selected != null && selected.openSaved != null
+                        && bookRoute.choices.collections.isEmpty()) selected.openSaved.run();
                 else download();
             });
             LinearLayout actions = row();
@@ -557,6 +580,7 @@ final class BookCardDialog {
             otherFormats.setMinHeight(dp(48));
             otherFormats.setPadding(dp(12), 0, dp(7), 0);
             action(otherFormats, 12, this::download);
+            accessibilityButton(otherFormats);
             LinearLayout.LayoutParams secondary = new LinearLayout.LayoutParams(-2, -2);
             secondary.setMarginStart(dp(8));
             actions.addView(otherFormats, secondary);
@@ -567,14 +591,12 @@ final class BookCardDialog {
             LinearLayout facts = column();
             facts.setPadding(dp(12), dp(3), dp(12), dp(3));
             facts.setBackground(shape(appearance.card, 16, appearance.surfaceOutline));
-            languages = fact(facts, text(R.string.book_edition_language), "", 0);
+            languages = fact(facts, text(R.string.book_direct_file_languages), "", 0);
             View languageCell = (View) languages.getParent();
             languageCell.setForeground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
                     shape(Color.WHITE, 14, 0)));
-            languageCell.setOnClickListener(view -> {
-                if (bookRoute.choices.collections.isEmpty()) chooseLanguage(null);
-                else chooseEdition();
-            });
+            languageCell.setOnClickListener(view -> chooseLanguage(null));
+            accessibilityButton(languageCell);
             divider(facts);
             formats = fact(facts, text(R.string.book_formats), "", 0);
             String genre = primaryGenre(book.genre);
@@ -684,18 +706,25 @@ final class BookCardDialog {
             boolean downloadable = selected != null && selected.downloadable();
             boolean hasLanguages = !bookRoute.choices.languages.isEmpty() && !bookRoute.loadingChoices;
             boolean hasCollections = !bookRoute.choices.collections.isEmpty() && !bookRoute.loadingChoices;
+            boolean openSaved = saved && !hasCollections;
+            boolean unverified = bookRoute.unverifiedEdition();
             String downloadLabel = bookRoute.collection() ? text(R.string.book_download_collection)
-                    : hasCollections ? text(R.string.book_choose_edition) : text(R.string.book_download_book);
-            String buttonLabel = saved ? text(R.string.book_open_book) : downloadLabel;
+                    : hasCollections && !hasLanguages && bookRoute.choices.collections.size() == 1
+                    ? text(R.string.book_download_collection)
+                    : hasCollections ? text(R.string.book_choose_edition)
+                    : unverified ? text(R.string.book_view_file_options) : text(R.string.book_download_book);
+            String buttonLabel = downloadLabel;
             String buttonDescription = downloadLabel;
-            if (saved) {
-                buttonLabel = bookRoute.collection() ? text(R.string.book_open_collection) : text(R.string.book_open_book);
-                buttonDescription = bookRoute.collection() ? text(R.string.book_open_saved_collection) : text(R.string.book_open_saved_book);
+            if (openSaved) {
+                buttonLabel = bookRoute.collection() ? text(R.string.book_open_collection)
+                        : unverified ? text(R.string.book_open_saved_file) : text(R.string.book_open_book);
+                buttonDescription = bookRoute.collection() ? text(R.string.book_open_saved_collection)
+                        : unverified ? text(R.string.book_open_saved_file) : text(R.string.book_open_saved_book);
             }
             if (bookRoute.loadingChoices) {
                 buttonLabel = text(R.string.book_loading_editions);
                 buttonDescription = buttonLabel;
-            } else if (selected != null && (saved || !hasCollections)) {
+            } else if (selected != null && !hasCollections) {
                 buttonDescription += ", " + selected.name();
             }
             boolean canProceed = hasCollections || (hasLanguages && (selected == null || saved || downloadable));
@@ -703,8 +732,10 @@ final class BookCardDialog {
                 buttonLabel = text(R.string.book_no_download);
                 buttonDescription = buttonLabel;
             }
-            String hint = bookRoute.loadingChoices ? "" : saved ? text(R.string.book_already_on_shelf)
-                    : hasCollections ? text(R.string.book_choose_book_or_collection)
+            String hint = bookRoute.loadingChoices ? "" : openSaved ? text(R.string.book_already_on_shelf)
+                    : unverified && hasLanguages ? text(R.string.book_file_edition_unknown)
+                    : hasCollections ? text(hasLanguages
+                        ? R.string.book_choose_book_or_collection : R.string.book_only_collections_available)
                     : selected != null && downloadable ? selected.name() + " · " + downloadFormats(selected)
                     : canProceed ? text(R.string.book_choose_language_then_format) : "";
             downloadHint.setText(hint);
@@ -713,10 +744,10 @@ final class BookCardDialog {
             downloadButton.setEnabled(canProceed);
             downloadButton.setAlpha(canProceed ? 1f : .65f);
             downloadButton.setContentDescription(buttonDescription);
-            otherFormats.setVisibility(saved && (downloadable || hasCollections) ? View.VISIBLE : View.GONE);
+            otherFormats.setVisibility(openSaved && downloadable ? View.VISIBLE : View.GONE);
             updateLanguageFact(selected);
             if (selected != null) formats.setText(downloadFormats(selected));
-            else if (hasCollections) formats.setText(text(R.string.book_pick_edition));
+            else if (hasCollections && !hasLanguages) formats.setText(text(R.string.book_formats_in_collection));
             else formats.setText(hasLanguages ? text(R.string.book_pick_language) : "—");
             updateCollections();
         }
@@ -724,23 +755,20 @@ final class BookCardDialog {
         private void updateLanguageFact(LanguageChoice selected) {
             Set<String> names = new LinkedHashSet<>();
             List<LanguageChoice> choices = bookRoute.choices.languages;
-            boolean selectable = !bookRoute.loadingChoices
-                    && choices.size() + bookRoute.choices.collections.size() > 1;
+            boolean selectable = !bookRoute.loadingChoices && choices.size() > 1;
             if (!bookRoute.loadingChoices) {
                 for (LanguageChoice choice : choices) {
                     names.add(choice.name() + (choice == selected && choices.size() > 1 ? " ✓" : ""));
                 }
-                for (CollectionChoice collection : bookRoute.choices.collections) {
-                    names.add(text(R.string.book_in_collection, collection.choice.name()));
-                }
             }
-            String label = names.isEmpty() ? "—" : String.join(" · ", names);
+            String label = names.isEmpty() && !bookRoute.loadingChoices
+                    && !bookRoute.choices.collections.isEmpty() ? text(R.string.book_languages_in_collection)
+                    : names.isEmpty() ? "—" : String.join(" · ", names);
             languages.setText(selectable ? label + "  ›" : label);
             View cell = (View) languages.getParent();
             cell.setClickable(selectable);
             cell.setFocusable(selectable);
-            String action = bookRoute.choices.collections.isEmpty() ? text(R.string.book_choose_language) : text(R.string.book_choose_edition);
-            cell.setContentDescription(selectable ? action + ". " + label : null);
+            cell.setContentDescription(selectable ? text(R.string.book_a11y_file_languages, label) : null);
         }
 
         private void updateCollections() {
@@ -768,6 +796,8 @@ final class BookCardDialog {
                 add(copy, label(detail, 13, appearance.muted, false), 3);
                 line.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
                 line.addView(symbol(R.drawable.ic_ui_next, appearance.ink));
+                line.setContentDescription(text(R.string.book_a11y_collection_options, edition.title, detail));
+                accessibilityButton(line);
                 action(line, 8, () -> showFormats(edition.choice, edition));
                 collections.addView(line, new LinearLayout.LayoutParams(-1, -2));
             }
@@ -844,7 +874,10 @@ final class BookCardDialog {
         private void download() {
             if (bookRoute.loadingChoices || active != this) return;
             if (!bookRoute.choices.collections.isEmpty()) {
-                chooseEdition();
+                if (bookRoute.choices.languages.isEmpty() && bookRoute.choices.collections.size() == 1) {
+                    CollectionChoice only = bookRoute.choices.collections.get(0);
+                    showFormats(only.choice, only);
+                } else chooseEdition();
                 return;
             }
             LanguageChoice selected = bookRoute.language();
@@ -860,7 +893,9 @@ final class BookCardDialog {
             List<LanguageChoice> languages = bookRoute.choices.languages;
             List<CollectionChoice> editions = bookRoute.choices.collections;
             List<String> labels = new ArrayList<>(languages.size() + editions.size());
-            for (LanguageChoice language : languages) labels.add(text(R.string.book_standalone_edition, language.name()));
+            int directLabel = bookRoute.unverifiedEdition()
+                    ? R.string.book_unverified_edition_option : R.string.book_standalone_edition;
+            for (LanguageChoice language : languages) labels.add(text(directLabel, language.name()));
             for (CollectionChoice edition : editions) {
                 labels.add(edition.contents.isEmpty() ? edition.label() : edition.label() + "\n" + edition.contents);
             }
@@ -884,6 +919,7 @@ final class BookCardDialog {
                 return;
             }
             boolean collection = edition != null || bookRoute.collection();
+            boolean unverified = !collection && bookRoute.unverifiedEdition();
             List<DownloadChoice> text = new ArrayList<>(selected.text);
             text.sort((left, right) -> Boolean.compare(!"EPUB".equals(left.displayFormat()),
                     !"EPUB".equals(right.displayFormat())));
@@ -905,7 +941,8 @@ final class BookCardDialog {
 
             LinearLayout heading = row();
             heading.setGravity(Gravity.CENTER_VERTICAL);
-            heading.addView(headline(collection ? text(R.string.book_download_collection) : text(R.string.book_download), 25, appearance.ink),
+            heading.addView(headline(text(collection ? R.string.book_download_collection
+                    : unverified ? R.string.book_view_file_options : R.string.book_download), 25, appearance.ink),
                     new LinearLayout.LayoutParams(0, -2, 1));
             heading.addView(icon(R.drawable.ic_ui_close, text(R.string.book_close), sheet::dismiss, true),
                     new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -915,38 +952,51 @@ final class BookCardDialog {
             LinearLayout fileList = column();
             String title = edition == null ? bookRoute.title() : edition.title;
             fileList.addView(label(title, 14, appearance.muted, false));
-            boolean multiple = bookRoute.choices.languages.size() + bookRoute.choices.collections.size() > 1;
-            TextView selectedLanguage = label(selected.name(), 14, multiple ? appearance.accent : appearance.ink, true);
+            boolean hasCollections = !bookRoute.choices.collections.isEmpty();
+            boolean switchLanguage = !hasCollections && bookRoute.choices.languages.size() > 1;
+            TextView selectedLanguage = label(selected.name(), 14, switchLanguage ? appearance.accent : appearance.ink, true);
             selectedLanguage.setGravity(Gravity.CENTER_VERTICAL);
-            if (multiple) {
+            if (switchLanguage) {
                 selectedLanguage.setMinHeight(dp(48));
-                boolean hasCollections = !bookRoute.choices.collections.isEmpty();
-                selectedLanguage.setContentDescription(text(hasCollections
-                        ? R.string.book_a11y_download_change_edition : R.string.book_a11y_download_change_language,
-                        selected.name()));
-                action(selectedLanguage, 8, () -> {
-                    if (hasCollections) chooseEdition();
-                    else chooseLanguage(() -> showFormats(bookRoute.language(), null));
-                });
+                selectedLanguage.setContentDescription(text(R.string.book_a11y_download_change_language, selected.name()));
+                action(selectedLanguage, 8, () -> chooseLanguage(() -> showFormats(bookRoute.language(), null)));
+                accessibilityButton(selectedLanguage);
             }
             add(fileList, selectedLanguage, 4);
+            if (hasCollections && bookRoute.choices.languages.size() + bookRoute.choices.collections.size() > 1) {
+                TextView otherEdition = label(text(R.string.book_change_download_edition), 14, appearance.accent, true);
+                otherEdition.setGravity(Gravity.CENTER_VERTICAL);
+                otherEdition.setMinHeight(dp(48));
+                action(otherEdition, 8, this::chooseEdition);
+                accessibilityButton(otherEdition);
+                add(fileList, otherEdition, 4);
+            }
+            if (unverified) add(fileList, label(text(R.string.book_file_edition_unknown), 13, appearance.muted, false), 2);
             if (collection) {
                 add(fileList, label(text(R.string.book_download_entire_collection), 13, appearance.muted, false), 2);
                 String contents = edition == null ? bookRoute.choices.collectionContents : edition.contents;
                 if (!contents.isEmpty()) add(fileList, label(contents, 13, appearance.muted, false), 4);
-                if (edition != null && selected.openSaved != null) {
-                    TextView open = label(text(R.string.book_open_saved_collection), 15, appearance.accent, true);
-                    open.setGravity(Gravity.CENTER_VERTICAL);
-                    open.setMinHeight(dp(48));
-                    action(open, 8, () -> {
-                        sheet.dismiss();
-                        selected.openSaved.run();
-                    });
-                    add(fileList, open, 9);
-                }
             }
-            if (!text.isEmpty()) addChoiceGroup(fileList, text(R.string.book_text), text);
-            if (selected.audio != null) addChoiceGroup(fileList, text(R.string.book_audio), Collections.singletonList(selected.audio));
+            if (selected.openSaved != null) {
+                TextView open = label(text(collection ? R.string.book_open_saved_collection
+                        : unverified ? R.string.book_open_saved_file : R.string.book_open_saved_book),
+                        15, appearance.accent, true);
+                open.setGravity(Gravity.CENTER_VERTICAL);
+                open.setMinHeight(dp(48));
+                action(open, 8, () -> {
+                    sheet.dismiss();
+                    selected.openSaved.run();
+                });
+                accessibilityButton(open);
+                add(fileList, open, 9);
+            }
+            Consumer<DownloadChoice> onChoice = choice -> {
+                if (unverified) confirmUnverifiedDownload(choice, selected);
+                else choose(choice);
+            };
+            if (!text.isEmpty()) addChoiceGroup(fileList, text(R.string.book_text), text, onChoice);
+            if (selected.audio != null) addChoiceGroup(fileList, text(R.string.book_audio),
+                    Collections.singletonList(selected.audio), onChoice);
             content.addView(fileList, new ScrollView.LayoutParams(-1, -2));
             add(panel, content, 6);
 
@@ -969,7 +1019,8 @@ final class BookCardDialog {
             window.setLayout(-1, -2);
         }
 
-        private void addChoiceGroup(LinearLayout content, String name, List<DownloadChoice> choices) {
+        private void addChoiceGroup(LinearLayout content, String name, List<DownloadChoice> choices,
+                                    Consumer<DownloadChoice> onChoice) {
             TextView title = label(name, 13, appearance.muted, true);
             accessibilityHeading(title);
             add(content, title, 13);
@@ -982,13 +1033,32 @@ final class BookCardDialog {
                 line.setPadding(dp(5), dp(7), dp(7), dp(7));
                 LinearLayout copy = column();
                 String format = choice.displayFormat();
-                copy.addView(label(format.isEmpty() ? choice.label : format, 15, appearance.ink, true));
-                if (choice.bytes > 0) add(copy, label(sizeLabel(choice.bytes), 13, appearance.muted, false), 2);
+                String formatName = format.isEmpty() ? choice.label : format;
+                copy.addView(label(formatName, 15, appearance.ink, true));
+                String size = choice.bytes > 0 ? sizeLabel(choice.bytes) : "";
+                if (!size.isEmpty()) add(copy, label(size, 13, appearance.muted, false), 2);
                 line.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
                 line.addView(marker("↓", 21, appearance.accent));
-                action(line, 8, () -> choose(choice));
+                line.setContentDescription(size.isEmpty()
+                        ? text(R.string.book_a11y_download_format, formatName)
+                        : text(R.string.book_a11y_download_format_size, formatName, size));
+                action(line, 8, () -> onChoice.accept(choice));
+                accessibilityButton(line);
                 content.addView(line, new LinearLayout.LayoutParams(-1, -2));
             }
+        }
+
+        private void confirmUnverifiedDownload(DownloadChoice choice, LanguageChoice selected) {
+            if (active != this) return;
+            Runnable backToFormats = () -> showFormats(selected, null);
+            AlertDialog warning = new AlertDialog.Builder(activity)
+                    .setTitle(text(R.string.book_unverified_edition_title))
+                    .setMessage(text(R.string.book_file_edition_unknown))
+                    .setNegativeButton(text(R.string.book_back), (ignored, which) -> backToFormats.run())
+                    .setPositiveButton(text(R.string.book_download_file_anyway), (ignored, which) -> choose(choice))
+                    .create();
+            warning.setOnCancelListener(ignored -> backToFormats.run());
+            showChild(warning);
         }
 
         private void choose(DownloadChoice choice) {
@@ -1759,6 +1829,15 @@ final class BookCardDialog {
 
     private LinearLayout row() {
         return new LinearLayout(activity);
+    }
+
+    private static void accessibilityButton(View view) {
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (host.isClickable()) info.setClassName(android.widget.Button.class.getName());
+            }
+        });
     }
 
     private void add(LinearLayout parent, View child, int marginTop) {
