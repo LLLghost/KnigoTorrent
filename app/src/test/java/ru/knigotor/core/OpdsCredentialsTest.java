@@ -26,6 +26,12 @@ public class OpdsCredentialsTest {
     }
 
     @Test
+    public void httpsPasswordWithoutLoginIsRejected() {
+        URI catalog = URI.create("https://catalog.example/opds");
+        assertThrows(IllegalArgumentException.class, () -> new OpdsClient.Credentials(catalog, "", "pass"));
+    }
+
+    @Test
     public void authorizationIsLimitedToOriginalHttpsOrigin() {
         OpdsClient.Credentials credentials = new OpdsClient.Credentials(
                 URI.create("https://catalog.example/opds"), "user", "pass");

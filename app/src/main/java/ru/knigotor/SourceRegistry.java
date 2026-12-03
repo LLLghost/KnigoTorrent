@@ -71,17 +71,18 @@ final class SourceRegistry {
                     url, username, encryptedPassword, legacyPassword);
         }
 
-        private Source migratePassword(PasswordProtection protection) throws IOException {
-            if (legacyPassword.isEmpty()) return this;
-            String protectedPassword = protection.seal(id, legacyPassword);
+        private Source withEncryptedPassword(String protectedPassword) {
             return new Source(id, name, parts, magnets, localIndices, url, username, protectedPassword, "");
         }
 
         JSONObject toJson() throws JSONException {
-            return new JSONObject().put("id", id).put("name", name)
+            JSONObject data = new JSONObject().put("id", id).put("name", name)
                     .put("parts", new JSONArray(parts)).put("magnets", new JSONArray(magnets))
                     .put("localIndices", new JSONArray(localIndices))
                     .put("url", url).put("username", username).put("passwordEncrypted", encryptedPassword);
+            // Only fromJson can supply a legacy value. Preserve it until its own migration succeeds.
+            if (!legacyPassword.isEmpty()) data.put("password", legacyPassword);
+            return data;
         }
 
         static Source fromJson(JSONObject data) throws JSONException {
@@ -99,7 +100,10 @@ final class SourceRegistry {
     private static SourceRegistry instance;
 
     static synchronized SourceRegistry get(Context context) {
-        if (instance == null) instance = new SourceRegistry(context.getApplicationContext());
+        if (instance == null) {
+            instance = new SourceRegistry(context.getApplicationContext());
+            new Thread(instance::migrateLegacyPasswords, "opds-password-migration").start();
+        }
         return instance;
     }
 
@@ -199,7 +203,7 @@ final class SourceRegistry {
         return update;
     }
 
-    synchronized Source addOpds(String name, String address, String username, String password) throws IOException {
+    Source addOpds(String name, String address, String username, String password) throws IOException {
         URI endpoint;
         try {
             endpoint = new URI(address.trim());
@@ -217,26 +221,62 @@ final class SourceRegistry {
         if (username.indexOf(':') >= 0) throw new IOException("Логин OPDS не должен содержать двоеточие.");
         if (username.isEmpty() && !password.isEmpty()) throw new IOException("Укажи логин для пароля OPDS.");
         String url = endpoint.toASCIIString();
-        Map<String, Source> sources = read();
         String id = key("opds", url);
         Source source = new Source(id, name.trim().isEmpty() ? endpoint.getHost() : name.trim(),
                 Collections.emptyList(), Collections.emptyList(), url, username, passwordProtection.seal(id, password));
-        sources.put(id, source);
-        write(sources);
+        synchronized (this) {
+            Map<String, Source> sources = read();
+            sources.put(id, source);
+            write(sources);
+        }
         return source;
     }
 
-    synchronized String opdsPassword(String id) throws IOException {
-        Source source = read().get(id);
+    String opdsPassword(String id) throws IOException {
+        Source source = find(id);
         if (source == null || !source.opds()) throw new IOException("Источник уже отключён.");
         if (!source.url.regionMatches(true, 0, "https:", 0, 6)
                 && (!source.username.isEmpty() || !source.legacyPassword.isEmpty() || !source.encryptedPassword.isEmpty())) {
             throw new IOException("OPDS с логином или паролем требует HTTPS. Добавь каталог заново с адресом https://.");
         }
-        if (!source.legacyPassword.isEmpty() || (migrationNotPersisted && !source.encryptedPassword.isEmpty())) {
-            throw new IOException("Не удалось завершить защиту сохранённого пароля OPDS. Попробуй открыть каталог ещё раз.");
+        source = migrateLegacyPassword(source);
+        synchronized (this) {
+            if (migrationNotPersisted && !source.encryptedPassword.isEmpty()) write(read());
         }
         return source.encryptedPassword.isEmpty() ? "" : passwordProtection.open(id, source.encryptedPassword);
+    }
+
+    // Called on a background thread. A failed record never prevents the others from migrating.
+    void migrateLegacyPasswords() {
+        for (Source source : all()) {
+            try {
+                migrateLegacyPassword(source);
+            } catch (IOException unavailable) {
+                // The original remains available for a later retry, but is never sent by OPDS.
+            }
+        }
+    }
+
+    private Source migrateLegacyPassword(Source snapshot) throws IOException {
+        if (snapshot.legacyPassword.isEmpty()) return snapshot;
+        String protectedPassword = passwordProtection.seal(snapshot.id, snapshot.legacyPassword);
+        if (protectedPassword.isEmpty()) throw new IOException("Не удалось защитить сохранённый пароль OPDS.");
+        synchronized (this) {
+            Map<String, Source> sources = read();
+            Source current = sources.get(snapshot.id);
+            if (current == null) throw new IOException("Источник уже отключён.");
+            if (!current.legacyPassword.equals(snapshot.legacyPassword)
+                    || !current.username.equals(snapshot.username) || !current.url.equals(snapshot.url)) {
+                if (current.legacyPassword.isEmpty() && current.username.equals(snapshot.username)
+                        && current.url.equals(snapshot.url)) return current;
+                throw new IOException("Источник изменился. Открой каталог ещё раз.");
+            }
+            Source migrated = current.withEncryptedPassword(protectedPassword);
+            sources.put(snapshot.id, migrated);
+            migrationNotPersisted = true;
+            write(sources);
+            return migrated;
+        }
     }
 
     synchronized void disconnect(String id) throws IOException {
@@ -256,33 +296,10 @@ final class SourceRegistry {
         } catch (JSONException malformed) {
             throw new IllegalStateException("Не удалось прочитать список источников.", malformed);
         }
-        // Replace the same preference only after every legacy password is sealed.
-        if (migrationNotPersisted || result.values().stream().anyMatch(source -> !source.legacyPassword.isEmpty())) {
-            try {
-                Map<String, Source> migrated = protectPasswords(result);
-                migrationNotPersisted = true;
-                persist(migrated);
-                migrationNotPersisted = false;
-                return migrated;
-            } catch (IOException unavailable) {
-                // Keep the catalogue readable; opdsPassword fails closed instead of using plaintext.
-            }
-        }
         return result;
     }
 
-    private Map<String, Source> protectPasswords(Map<String, Source> sources) throws IOException {
-        Map<String, Source> protectedSources = new LinkedHashMap<>();
-        for (Source source : sources.values()) protectedSources.put(source.id, source.migratePassword(passwordProtection));
-        return protectedSources;
-    }
-
     private void write(Map<String, Source> sources) throws IOException {
-        persist(protectPasswords(sources));
-        migrationNotPersisted = false;
-    }
-
-    private void persist(Map<String, Source> sources) throws IOException {
         JSONArray data = new JSONArray();
         try {
             for (Source source : sources.values()) data.put(source.toJson());
@@ -292,6 +309,7 @@ final class SourceRegistry {
         if (!preferences.edit().putString("sources", data.toString()).commit()) {
             throw new IOException("Не удалось сохранить источники.");
         }
+        migrationNotPersisted = false;
     }
 
     private static String key(String kind, String value) {

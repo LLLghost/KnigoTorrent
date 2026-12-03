@@ -19,6 +19,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -60,6 +61,8 @@ final class ShelfScreen {
 
     private LinearLayout body;
     private LinearLayout chips;
+    private LinearLayout shelfSearch;
+    private EditText shelfSearchEditor;
     private LinearLayout grid;
     private ViewTreeObserver observer;
     private int filter;
@@ -81,6 +84,10 @@ final class ShelfScreen {
         body = parent;
         allEntries = entries(ShelfFiles.items(activity));
         if (!allEntries.isEmpty()) buildSearch();
+        else {
+            searchText = "";
+            filter = 0;
+        }
         chips = new LinearLayout(activity);
         chips.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams filterParams = new LinearLayout.LayoutParams(-1, -2);
@@ -107,6 +114,8 @@ final class ShelfScreen {
         clearCovers();
         body = null;
         chips = null;
+        shelfSearch = null;
+        shelfSearchEditor = null;
         grid = null;
         pendingCovers = false;
     }
@@ -121,6 +130,7 @@ final class ShelfScreen {
 
     private void buildSearch() {
         LinearLayout field = new LinearLayout(activity);
+        shelfSearch = field;
         field.setGravity(Gravity.CENTER_VERTICAL);
         field.setMinimumHeight(dp(52));
         field.setPadding(dp(13), 0, dp(4), 0);
@@ -132,6 +142,7 @@ final class ShelfScreen {
         searchIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         field.addView(searchIcon, new LinearLayout.LayoutParams(dp(23), dp(23)));
         EditText search = new EditText(activity);
+        shelfSearchEditor = search;
         search.setSingleLine(true);
         search.setTextSize(16);
         search.setPadding(dp(8), dp(6), dp(6), dp(6));
@@ -155,7 +166,29 @@ final class ShelfScreen {
                 if (grid != null) renderGrid();
             }
         });
+        field.setOnClickListener(view -> {
+            if (search.requestFocus()) {
+                InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+                if (keyboard != null) keyboard.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
         body.addView(field, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void clearEmptyShelfControls() {
+        if (!allEntries.isEmpty()) return;
+        searchText = "";
+        filter = 0;
+        limit = BATCH_SIZE;
+        if (shelfSearch == null) return;
+        if (shelfSearchEditor != null && shelfSearchEditor.hasFocus()) {
+            InputMethodManager keyboard = activity.getSystemService(InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(shelfSearchEditor.getWindowToken(), 0);
+            shelfSearchEditor.clearFocus();
+        }
+        body.removeView(shelfSearch);
+        shelfSearch = null;
+        shelfSearchEditor = null;
     }
 
     private ImageButton actionIcon(int drawable, String description) {
@@ -368,6 +401,7 @@ final class ShelfScreen {
                         ShelfFiles.forgetAll(activity, uris);
                         allEntries = entries(ShelfFiles.items(activity));
                         if (grid != null) {
+                            clearEmptyShelfControls();
                             renderChips();
                             renderGrid();
                         }

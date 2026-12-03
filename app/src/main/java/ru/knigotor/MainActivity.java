@@ -11,6 +11,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -29,6 +30,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -199,6 +201,9 @@ public final class MainActivity extends Activity {
     private TextView activeFilters;
     private ImageButton menu;
     private boolean keyboardVisible;
+    private int legacyVisibleWidth, legacyFullHeight;
+    private final Rect legacyVisibleFrame = new Rect();
+    private final ViewTreeObserver.OnGlobalLayoutListener legacyInsets = this::updateLegacyKeyboard;
     private ListView list;
     private ProgressBar progress;
     private BookAdapter adapter;
@@ -455,6 +460,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT < 30 && root != null && root.getViewTreeObserver().isAlive()) {
+            root.getViewTreeObserver().removeOnGlobalLayoutListener(legacyInsets);
+        }
         if (bookCard != null) bookCard.close();
         if (sourcePicker != null) sourcePicker.dismiss();
         cancelDiscoveryCovers();
@@ -482,16 +490,12 @@ public final class MainActivity extends Activity {
                 Insets system = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets keyboard = windowInsets.getInsets(WindowInsets.Type.ime());
                 view.setPadding(system.left, system.top, system.right, Math.max(system.bottom, keyboard.bottom));
-                boolean imeVisible = windowInsets.isVisible(WindowInsets.Type.ime());
-                if (keyboardVisible != imeVisible) {
-                    keyboardVisible = imeVisible;
-                    updateNavigationVisibility();
-                    updateEmptyViewport();
-                }
+                setKeyboardVisible(windowInsets.isVisible(WindowInsets.Type.ime()));
                 return windowInsets;
             });
         }
         setContentView(root);
+        if (Build.VERSION.SDK_INT < 30) root.getViewTreeObserver().addOnGlobalLayoutListener(legacyInsets);
 
         mainHeader = horizontal();
         mainHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -664,11 +668,35 @@ public final class MainActivity extends Activity {
         root.requestFocus();
     }
 
+    private void setKeyboardVisible(boolean visible) {
+        if (keyboardVisible == visible) return;
+        keyboardVisible = visible;
+        updateNavigationVisibility();
+        updateEmptyViewport();
+    }
+
+    private void updateLegacyKeyboard() {
+        // adjustResize exposes the IME as a change of the visible frame on Android 8–10.
+        root.getWindowVisibleDisplayFrame(legacyVisibleFrame);
+        int width = legacyVisibleFrame.width();
+        int height = legacyVisibleFrame.height();
+        if (width <= 0 || height <= 0) return;
+        if (width != legacyVisibleWidth || !(getCurrentFocus() instanceof EditText)) {
+            legacyVisibleWidth = width;
+            legacyFullHeight = height;
+        } else {
+            legacyFullHeight = Math.max(legacyFullHeight, height);
+        }
+        setKeyboardVisible(getCurrentFocus() instanceof EditText && legacyFullHeight - height >= dp(96));
+    }
+
     private void updateEmptyViewport() {
         if (emptyContent == null || emptyIcon == null) return;
-        emptyIcon.setVisibility(keyboardVisible ? View.GONE : View.VISIBLE);
-        emptyContent.setGravity(keyboardVisible ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
-        emptyContent.setPadding(dp(24), dp(keyboardVisible ? 0 : 15), dp(24), dp(keyboardVisible ? 8 : 25));
+        // Keep actions near the top for filtered searches even before the first IME inset.
+        boolean compact = keyboardVisible || (catalogSize > 0 && (!query.isEmpty() || hasCatalogFilters()));
+        emptyIcon.setVisibility(compact ? View.GONE : View.VISIBLE);
+        emptyContent.setGravity(compact ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
+        emptyContent.setPadding(dp(24), dp(compact ? 0 : 15), dp(24), dp(compact ? 8 : 25));
     }
 
     private void updateNavigationVisibility() {
@@ -1671,7 +1699,13 @@ public final class MainActivity extends Activity {
         button.setText(text);
     }
 
+    private boolean hasCatalogFilters() {
+        return mediaFilter != 0 || !filterLanguage.isEmpty() || !filterGenre.isEmpty()
+                || !excludedGenres.isEmpty() || sortOrder != CatalogDb.ORDER_DEFAULT;
+    }
+
     private void showResults() {
+        updateEmptyViewport();
         boolean empty = books.isEmpty();
         list.setVisibility(empty ? View.GONE : View.VISIBLE);
         emptyPanel.setVisibility(empty ? View.VISIBLE : View.GONE);
@@ -1689,8 +1723,7 @@ public final class MainActivity extends Activity {
             if (!scanning) emptyAction(emptyPrimary, "Добавить источник", this::showAddSource);
             if (!sourceRegistry.all().isEmpty()) emptyAction(emptySecondary, "Управление источниками", this::showSources);
         } else {
-            boolean filtered = mediaFilter != 0 || !filterLanguage.isEmpty() || !filterGenre.isEmpty()
-                    || !excludedGenres.isEmpty();
+            boolean filtered = hasCatalogFilters();
             emptyTitle.setText("Ничего не найдено");
             emptyDetail.setText(filtered ? "Попробуй ослабить фильтры или изменить запрос."
                     : "Попробуй часть названия, фамилию автора или серию.");
@@ -2355,9 +2388,15 @@ public final class MainActivity extends Activity {
             // A preview only uses known torrent paths and never resolves a magnet for a book.
             List<TorrentLibrary.Member> candidates = opened.archives(book.archive, opener);
             IOException missing = null;
+            boolean skippedRar = false;
+            boolean triedSupported = false;
             for (TorrentLibrary.Member archive : candidates) {
                 budget.check();
-                if (unsupportedRar(archive)) continue;
+                if (unsupportedRar(archive)) {
+                    skippedRar = true;
+                    continue;
+                }
+                triedSupported = true;
                 try (TorrentRanges data = opener.open(archive.part)) {
                     if (!rarArchive(archive)) {
                         try (InputStream input = SparseZip.openEntry(archive.range(data), archive.size, book.file)) {
@@ -2379,6 +2418,7 @@ public final class MainActivity extends Activity {
                     missing = unavailable;
                 }
             }
+            if (skippedRar && !triedSupported) throw new IOException(UiCopy.RAR_DESCRIPTION);
             throw new IOException("Описание пока недоступно из подключённых раздач.", missing);
         } finally {
             deleteTree(staging);

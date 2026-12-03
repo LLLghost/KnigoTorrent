@@ -1042,7 +1042,8 @@ final class BookCardDialog {
             annotationText.setTextColor(present ? appearance.ink : appearance.muted);
             boolean cancelled = "Загрузка описания отменена.".equals(error);
             String empty = !retry ? "Описание не найдено."
-                    : cancelled ? "Загрузка описания отменена." : "Не удалось получить описание.";
+                    : cancelled ? "Загрузка описания отменена."
+                    : UiCopy.RAR_DESCRIPTION.equals(error) ? UiCopy.RAR_DESCRIPTION : "Не удалось получить описание.";
             annotationText.setText(present ? value : empty);
             annotationAction.setVisibility(retry ? View.VISIBLE : View.GONE);
             if (retry) {
@@ -1106,6 +1107,7 @@ final class BookCardDialog {
             String caption = null;
             ratingButton.setEnabled(true);
             ratingSource.setVisibility(View.GONE);
+            ratingScore.setTextColor(value != null && value.score != null ? appearance.rating : appearance.accent);
             if (value != null && value.score != null) {
                 boolean openLibrary = isOpenLibrary(value);
                 ratingScore.setText("★ " + ratingScore(value, openLibrary) + " ↗");

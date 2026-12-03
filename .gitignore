@@ -15,11 +15,14 @@ captures/
 *.keystore
 *.p12
 *.pfx
+*.pem
+*.key
 .env
 .env.*
 !.env.example
 keystore.properties
 signing.properties
+secrets.properties
 
 # Local books, catalogues and distributions, never commit
 *.torrent

@@ -106,21 +106,45 @@ public final class OpdsActivity extends Activity {
         SourceRegistry.Source source = registry.find(getIntent().getStringExtra(EXTRA_SOURCE_ID));
         sourceName = source == null ? "OPDS-каталог" : nonBlank(source.name, "OPDS-каталог");
         buildView();
-        try {
-            if (source == null || !source.opds()) throw new IOException("Источник уже отключён.");
-            startUri = new URI(source.url);
-            credentials = new OpdsClient.Credentials(startUri, source.username, registry.opdsPassword(source.id));
-        } catch (IOException | IllegalArgumentException invalidSource) {
-            status(invalidSource.getMessage(), true, false, null, null);
-            reloadButton.setEnabled(false);
-            return;
-        } catch (URISyntaxException invalidAddress) {
-            status("Некорректный адрес OPDS-каталога.", true, false, null, null);
+        if (source == null || !source.opds()) {
+            status("Источник уже отключён.", true, false, null, null);
             reloadButton.setEnabled(false);
             return;
         }
-        restoreExport(state);
-        if (pendingExport == null) openFeed(startUri, sourceName, false);
+        prepareSource(registry, source.id, state);
+    }
+
+    private void prepareSource(SourceRegistry registry, String sourceId, Bundle state) {
+        Job job = new Job(() -> prepareSource(registry, sourceId, state));
+        start(job, "Проверяю настройки каталога…", "Не удалось прочитать настройки OPDS.", task -> {
+            try {
+                SourceRegistry.Source source = registry.find(sourceId);
+                if (source == null || !source.opds()) throw new IOException("Источник уже отключён.");
+                URI endpoint = new URI(source.url);
+                return new PreparedSource(endpoint, new OpdsClient.Credentials(
+                        endpoint, source.username, registry.opdsPassword(sourceId)));
+            } catch (IOException | IllegalArgumentException invalidSource) {
+                throw new LoadError(invalidSource.getMessage());
+            } catch (URISyntaxException invalidAddress) {
+                throw new LoadError("Некорректный адрес OPDS-каталога.");
+            }
+        }, prepared -> {
+            startUri = prepared.uri;
+            credentials = prepared.credentials;
+            restoreExport(state);
+            updateButtons();
+            if (pendingExport == null) openFeed(startUri, sourceName, false);
+        }, null);
+    }
+
+    private static final class PreparedSource {
+        final URI uri;
+        final OpdsClient.Credentials credentials;
+
+        PreparedSource(URI uri, OpdsClient.Credentials credentials) {
+            this.uri = uri;
+            this.credentials = credentials;
+        }
     }
 
     @Override
@@ -362,7 +386,7 @@ public final class OpdsActivity extends Activity {
     private void updateButtons() {
         boolean ready = working == null && pendingExport == null;
         searchButton.setEnabled(ready);
-        reloadButton.setEnabled(ready);
+        reloadButton.setEnabled(ready && startUri != null);
     }
 
     private void openEntry(OpdsClient.Entry entry) {

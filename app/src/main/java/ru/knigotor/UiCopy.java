@@ -4,6 +4,7 @@ import java.text.NumberFormat;
 import java.util.Locale;
 
 final class UiCopy {
+    static final String RAR_DESCRIPTION = "Описание из RAR доступно только в сборке с поддержкой RAR.";
     private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
 
     private UiCopy() {}
