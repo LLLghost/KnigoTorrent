@@ -55,7 +55,6 @@ final class BookCardDialog {
             "(?iu)\\s*(?:\\[сборник(?:\\s[^\\]]*)?\\]|\\(сборник(?:\\s[^)]*)?\\))\\s*$");
     private static final Pattern SERIES_NOTE = Pattern.compile("(?iu)\\s*\\[[a-zа-яё]\\]\\s*$");
     private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
-    private static final int HERO_RATING = 0xffeeca84;
 
     interface SeriesLookup {
         void load(Book book, Consumer<SeriesOrder.Result> onResult);
@@ -418,6 +417,7 @@ final class BookCardDialog {
         final TextView media;
         final TextView downloadButton;
         final TextView otherFormats;
+        final TextView downloadHint;
         final TextView languages;
         final TextView formats;
         final LinearLayout collections;
@@ -449,12 +449,12 @@ final class BookCardDialog {
             super(route);
             bookRoute = route;
             book = route.book;
-            page.addView(toolbar(""));
+            page.addView(toolbar("Книга"));
 
             scroll = new ScrollView(activity);
             scroll.setFillViewport(false);
             scroll.setClipToPadding(false);
-            scroll.setPadding(dp(20), dp(5), dp(20), dp(24));
+            scroll.setPadding(dp(16), dp(4), dp(16), dp(20));
             LinearLayout body = column();
             scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
             page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -462,15 +462,16 @@ final class BookCardDialog {
             LinearLayout hero = row();
             hero.setGravity(Gravity.CENTER_VERTICAL);
             hero.setBackground(appearance.hero(dp(23), dp(1)));
-            hero.setPadding(dp(17), dp(16), dp(17), dp(16));
+            hero.setPadding(dp(14), dp(16), dp(14), dp(16));
             cover = cover();
             cover.setBackground(shape(appearance.heroEnd, 8, appearance.heroLine));
-            LinearLayout.LayoutParams imageSpace = new LinearLayout.LayoutParams(dp(94), dp(132));
-            imageSpace.setMarginEnd(dp(16));
+            LinearLayout.LayoutParams imageSpace = new LinearLayout.LayoutParams(dp(76), dp(108));
+            imageSpace.setMarginEnd(dp(14));
             hero.addView(cover, imageSpace);
 
             LinearLayout identity = column();
-            titleView = headline("", 29, appearance.heroInk);
+            titleView = headline("", 25, appearance.heroInk);
+            accessibilityHeading(titleView);
             titleView.setLetterSpacing(-0.035f);
             identity.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
             if (!book.authors.isEmpty()) {
@@ -483,23 +484,32 @@ final class BookCardDialog {
             }
             media = label("", 13, appearance.heroMuted, false);
             identity.addView(media, new LinearLayout.LayoutParams(-1, -2));
+            hero.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+            body.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
             ratingButton = column();
             ratingButton.setMinimumHeight(dp(48));
+            ratingButton.setPadding(dp(12), dp(5), dp(12), dp(5));
             ratingButton.setGravity(Gravity.CENTER_VERTICAL);
-            ratingScore = label("Проверяю оценку…", 13, HERO_RATING, true);
+            ratingScore = label("Проверяю оценку…", 14, appearance.accent, true);
             ratingScore.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            ratingSource = label("", 12, appearance.heroMuted, false);
+            ratingSource = label("", 12, appearance.muted, false);
             ratingSource.setVisibility(View.GONE);
             ratingButton.addView(ratingScore);
             ratingButton.addView(ratingSource);
             action(ratingButton, 9, () -> loadRating(true));
-            add(identity, ratingButton, 5);
-            ratingError = label("", 12, appearance.heroMuted, false);
+            add(body, ratingButton, 7);
+            ratingError = label("", 12, appearance.muted, false);
             ratingError.setVisibility(View.GONE);
-            identity.addView(ratingError);
-            hero.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
-            body.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+            add(body, ratingError, 2);
 
+            LinearLayout footer = column();
+            footer.setPadding(dp(16), dp(8), dp(16), dp(10));
+            footer.setBackgroundColor(appearance.card);
+            downloadHint = label("", 12, appearance.muted, false);
+            downloadHint.setMaxLines(2);
+            downloadHint.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            add(footer, downloadHint, 0);
             downloadButton = label("", 16, appearance.buttonInk, true);
             downloadButton.setGravity(Gravity.CENTER);
             downloadButton.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -524,11 +534,14 @@ final class BookCardDialog {
             LinearLayout.LayoutParams secondary = new LinearLayout.LayoutParams(-2, -2);
             secondary.setMarginStart(dp(8));
             actions.addView(otherFormats, secondary);
-            add(body, actions, 14);
+            add(footer, actions, 5);
+            divider(page);
+            page.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
-            LinearLayout facts = row();
-            facts.setBaselineAligned(false);
-            languages = fact(facts, "Языки", "", 0);
+            LinearLayout facts = column();
+            facts.setPadding(dp(12), dp(3), dp(12), dp(3));
+            facts.setBackground(shape(appearance.card, 16, appearance.surfaceOutline));
+            languages = fact(facts, "Язык издания", "", 0);
             View languageCell = (View) languages.getParent();
             languageCell.setForeground(new RippleDrawable(ColorStateList.valueOf(appearance.ripple), null,
                     shape(Color.WHITE, 14, 0)));
@@ -536,9 +549,14 @@ final class BookCardDialog {
                 if (bookRoute.choices.collections.isEmpty()) chooseLanguage(null);
                 else chooseEdition();
             });
-            fact(facts, "Жанр", primaryGenre(book.genre), 8);
-            formats = fact(facts, "Форматы", "", 8);
-            add(body, facts, 16);
+            divider(facts);
+            formats = fact(facts, "Форматы", "", 0);
+            String genre = primaryGenre(book.genre);
+            if (!"—".equals(genre)) {
+                divider(facts);
+                fact(facts, "Жанр", genre, 0);
+            }
+            add(body, facts, 7);
 
             LinearLayout sections = column();
             add(body, sections, 17);
@@ -636,10 +654,12 @@ final class BookCardDialog {
             boolean downloadable = selected != null && selected.downloadable();
             boolean hasLanguages = !bookRoute.choices.languages.isEmpty() && !bookRoute.loadingChoices;
             boolean hasCollections = !bookRoute.choices.collections.isEmpty() && !bookRoute.loadingChoices;
-            String downloadLabel = bookRoute.collection() ? "Скачать сборник" : "Скачать";
-            String buttonLabel = saved ? "Открыть" : "↓  " + downloadLabel;
+            String downloadLabel = bookRoute.collection() ? "Скачать сборник"
+                    : hasCollections ? "Выбрать издание" : "Скачать книгу";
+            String buttonLabel = saved ? "Открыть книгу" : downloadLabel;
             String buttonDescription = downloadLabel;
             if (saved) {
+                buttonLabel = bookRoute.collection() ? "Открыть сборник" : "Открыть книгу";
                 buttonDescription = bookRoute.collection() ? "Открыть сохранённый сборник" : "Открыть сохранённую книгу";
             }
             if (bookRoute.loadingChoices) {
@@ -648,8 +668,20 @@ final class BookCardDialog {
             } else if (selected != null && (saved || !hasCollections)) {
                 buttonDescription += ", " + selected.name();
             }
+            boolean canProceed = hasCollections || (hasLanguages && (selected == null || saved || downloadable));
+            if (!canProceed && !bookRoute.loadingChoices) {
+                buttonLabel = "Нет файла для скачивания";
+                buttonDescription = buttonLabel;
+            }
+            String hint = bookRoute.loadingChoices ? "" : saved ? "Файл уже на полке"
+                    : hasCollections ? "Можно выбрать книгу или сборник"
+                    : selected != null && downloadable ? selected.name() + " · " + downloadFormats(selected)
+                    : canProceed ? "Сначала выбери язык, затем формат" : "";
+            downloadHint.setText(hint);
+            downloadHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE);
             downloadButton.setText(buttonLabel);
-            downloadButton.setEnabled(hasCollections || (hasLanguages && (selected == null || saved || downloadable)));
+            downloadButton.setEnabled(canProceed);
+            downloadButton.setAlpha(canProceed ? 1f : .65f);
             downloadButton.setContentDescription(buttonDescription);
             otherFormats.setVisibility(saved && (downloadable || hasCollections) ? View.VISIBLE : View.GONE);
             updateLanguageFact(selected);
@@ -673,7 +705,7 @@ final class BookCardDialog {
                 }
             }
             String label = names.isEmpty() ? "—" : String.join(" · ", names);
-            languages.setText(label);
+            languages.setText(selectable ? label + "  ›" : label);
             View cell = (View) languages.getParent();
             cell.setClickable(selectable);
             cell.setFocusable(selectable);
@@ -1634,17 +1666,20 @@ final class BookCardDialog {
         return cover;
     }
 
-    private TextView fact(LinearLayout row, String name, String value, int margin) {
-        LinearLayout cell = column();
-        cell.setBackground(shape(appearance.card, 14, 0));
-        cell.setMinimumHeight(dp(70));
-        cell.setPadding(dp(9), dp(8), dp(9), dp(8));
-        cell.addView(label(name, 12, appearance.muted, false));
-        TextView text = label(value, 13, appearance.ink, true);
-        add(cell, text, 3);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-        params.setMarginStart(dp(margin));
-        row.addView(cell, params);
+    private TextView fact(LinearLayout parent, String name, String value, int margin) {
+        LinearLayout cell = row();
+        cell.setGravity(Gravity.CENTER_VERTICAL);
+        cell.setBaselineAligned(false);
+        cell.setMinimumHeight(dp(48));
+        cell.setPadding(dp(2), dp(8), dp(2), dp(8));
+        TextView caption = label(name, 13, appearance.muted, false);
+        cell.addView(caption, new LinearLayout.LayoutParams(0, -2, 2));
+        TextView text = label(value, 14, appearance.ink, true);
+        text.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams data = new LinearLayout.LayoutParams(0, -2, 3);
+        data.setMarginStart(dp(10));
+        cell.addView(text, data);
+        add(parent, cell, margin);
         return text;
     }
 
