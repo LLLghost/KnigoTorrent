@@ -140,7 +140,7 @@ public final class MainActivity extends Activity {
     private String pendingName;
     private String pendingMime;
     private CoverIdentity pendingCover;
-    private int tab = TAB_DISCOVER;
+    private int tab = TAB_CATALOG;
     private int auxiliaryPage;
     private int sourcesBack;
     private int discoveryMedia;
@@ -177,7 +177,11 @@ public final class MainActivity extends Activity {
     private Button mediaButton;
     private LinearLayout statusPanel;
     private LinearLayout statusActions;
-    private LinearLayout emptyPanel;
+    private ScrollView emptyPanel;
+    private LinearLayout emptyContent;
+    private ImageView emptyIcon;
+    private Button emptyPrimary;
+    private Button emptySecondary;
     private TextView emptyTitle;
     private TextView emptyDetail;
     private TextView sourceLabel;
@@ -186,15 +190,15 @@ public final class MainActivity extends Activity {
     private EditText search;
     private EditText discoveryInput;
     private LinearLayout catalogSearchBar;
-    private Button importButton;
     private Button backToCatalog;
     private Button filtersButton;
-    private Button randomButton;
+    private ImageButton randomButton;
+    private ImageButton addSourceButton;
     private Button ratingsButton;
-    private TextView ratingsHint;
     private LinearLayout browseActions;
     private TextView activeFilters;
     private ImageButton menu;
+    private boolean keyboardVisible;
     private ListView list;
     private ProgressBar progress;
     private BookAdapter adapter;
@@ -223,7 +227,7 @@ public final class MainActivity extends Activity {
             discoveryQuery = state.getString("discoveryQuery", "");
             authorFilter = state.getString("author", "");
             catalogQuery = state.getString("catalogQuery", "");
-            tab = state.getInt("tab", TAB_DISCOVER);
+            tab = state.getInt("tab", TAB_CATALOG);
             auxiliaryPage = state.getInt("auxiliaryPage");
             sourcesBack = state.getInt("sourcesBack");
             discoveryMedia = state.getInt("discoveryMedia");
@@ -441,8 +445,8 @@ public final class MainActivity extends Activity {
             closeAuxiliary();
         } else if (tab == TAB_CATALOG && !authorFilter.isEmpty()) {
             leaveAuthor();
-        } else if (tab != TAB_DISCOVER) {
-            tab = TAB_DISCOVER;
+        } else if (tab != TAB_CATALOG) {
+            tab = TAB_CATALOG;
             updateTab();
         } else {
             super.onBackPressed();
@@ -478,6 +482,12 @@ public final class MainActivity extends Activity {
                 Insets system = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets keyboard = windowInsets.getInsets(WindowInsets.Type.ime());
                 view.setPadding(system.left, system.top, system.right, Math.max(system.bottom, keyboard.bottom));
+                boolean imeVisible = windowInsets.isVisible(WindowInsets.Type.ime());
+                if (keyboardVisible != imeVisible) {
+                    keyboardVisible = imeVisible;
+                    updateNavigationVisibility();
+                    updateEmptyViewport();
+                }
                 return windowInsets;
             });
         }
@@ -485,33 +495,35 @@ public final class MainActivity extends Activity {
 
         mainHeader = horizontal();
         mainHeader.setGravity(Gravity.CENTER_VERTICAL);
-        mainHeader.setPadding(dp(20), dp(8), dp(20), dp(8));
+        mainHeader.setPadding(dp(16), dp(8), dp(12), dp(6));
         LinearLayout titles = vertical();
-        topTitle = label("Открытия", 28, appearance.ink, false);
+        topTitle = label("Каталог", 27, appearance.ink, false);
         topTitle.setTypeface(Appearance.serif());
         topTitle.setLetterSpacing(-0.035f);
         if (Build.VERSION.SDK_INT >= 28) topTitle.setAccessibilityHeading(true);
         titles.addView(topTitle);
         sourceLabel = label("", 13, appearance.muted, false);
         sourceLabel.setMaxLines(2);
+        sourceLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         addTop(titles, sourceLabel, 2);
         mainHeader.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        menu = iconButton(R.drawable.ic_ui_settings, "Настройки", true);
+        addSourceButton = iconButton(R.drawable.ic_ui_add, "Добавить источник", true);
+        addSourceButton.setOnClickListener(view -> showAddSource());
+        mainHeader.addView(addSourceButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        menu = iconButton(R.drawable.ic_ui_settings, "Настройки", false);
         menu.setOnClickListener(this::showMenu);
         mainHeader.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(mainHeader);
 
         catalogPane = vertical();
         LinearLayout controls = vertical();
-        controls.setPadding(dp(20), dp(3), dp(20), dp(5));
-        importButton = button("Добавить архив или торрент", true);
-        importButton.setOnClickListener(view -> pick(PICK_TORRENT));
-        controls.addView(importButton, new LinearLayout.LayoutParams(-1, dp(48)));
+        controls.setPadding(dp(16), dp(4), dp(16), dp(7));
         backToCatalog = button("‹ Каталог", false);
         backToCatalog.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         backToCatalog.setContentDescription("Вернуться к каталогу");
         backToCatalog.setOnClickListener(view -> leaveAuthor());
-        controls.addView(backToCatalog, new LinearLayout.LayoutParams(-2, dp(44)));
+        backToCatalog.setMinHeight(dp(48));
+        controls.addView(backToCatalog, new LinearLayout.LayoutParams(-2, -2));
 
         search = searchInput();
         ImageButton clear = iconButton(R.drawable.ic_ui_close, "Очистить поиск", false);
@@ -531,35 +543,41 @@ public final class MainActivity extends Activity {
             }
         });
         search.setOnEditorActionListener((view, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            if (action != EditorInfo.IME_ACTION_SEARCH) {
+                if (event == null || event.getKeyCode() != android.view.KeyEvent.KEYCODE_ENTER) return false;
+                if (event.getAction() != android.view.KeyEvent.ACTION_UP) return true;
+            }
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(search.getWindowToken(), 0);
             resetSearch(false);
             return true;
         });
         browseActions = horizontal();
+        browseActions.setGravity(Gravity.CENTER_VERTICAL);
         filtersButton = chip("Фильтры", false);
         filtersButton.setOnClickListener(view -> showFilters());
-        randomButton = chip("Случайная книга", false);
-        randomButton.setOnClickListener(view -> findRandom());
-        currentSource = chip("Библиотеки", false);
+        currentSource = chip("Источники", false);
         currentSource.setOnClickListener(view -> chooseSearchScope());
-        mediaButton = chip("Текст и аудио", false);
+        mediaButton = chip("Формат", false);
         mediaButton.setOnClickListener(view -> pickMedia());
-        appendChip(browseActions, filtersButton);
-        appendChip(browseActions, mediaButton);
-        appendChip(browseActions, currentSource);
-        appendChip(browseActions, randomButton);
-        addTop(controls, horizontalStrip(browseActions), 8);
+        addBrowseButton(filtersButton);
+        addBrowseButton(mediaButton);
+        addBrowseButton(currentSource);
+        randomButton = iconButton(R.drawable.ic_ui_dice, "Случайная книга", false);
+        randomButton.setOnClickListener(view -> findRandom());
+        LinearLayout.LayoutParams randomSpace = new LinearLayout.LayoutParams(dp(48), dp(48));
+        randomSpace.setMarginStart(dp(4));
+        browseActions.addView(randomButton, randomSpace);
+        addTop(controls, browseActions, 8);
         activeFilters = label("", 13, appearance.muted, false);
-        activeFilters.setPadding(dp(5), 0, dp(5), 0);
-        addTop(controls, activeFilters, 2);
-        ratingsButton = button("Подтянуть оценки", false);
+        activeFilters.setMaxLines(2);
+        activeFilters.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        activeFilters.setPadding(dp(2), 0, dp(2), 0);
+        addTop(controls, activeFilters, 4);
+        ratingsButton = button("Обновить оценки в списке", false);
+        ratingsButton.setMinHeight(dp(48));
         ratingsButton.setOnClickListener(view -> loadRatings());
-        addTop(controls, ratingsButton, 2);
-        ratingsHint = label("Книги с загруженной оценкой идут первыми.", 12, appearance.muted, false);
-        ratingsHint.setPadding(dp(5), 0, dp(5), 0);
-        addTop(controls, ratingsHint, 1);
+        addTop(controls, ratingsButton, 3);
         catalogPane.addView(controls);
 
         statusPanel = vertical();
@@ -605,15 +623,30 @@ public final class MainActivity extends Activity {
         });
         catalogPane.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        emptyPanel = vertical();
-        emptyPanel.setGravity(Gravity.CENTER);
-        emptyPanel.setPadding(dp(26), dp(14), dp(26), dp(28));
-        emptyTitle = label("", 20, appearance.ink, true);
+        emptyPanel = new ScrollView(this);
+        emptyPanel.setFillViewport(true);
+        emptyContent = vertical();
+        emptyContent.setGravity(Gravity.CENTER);
+        emptyIcon = icon(R.drawable.ic_book, appearance.accent);
+        emptyIcon.setPadding(dp(14), dp(14), dp(14), dp(14));
+        emptyIcon.setBackground(round(appearance.soft, 18, 0));
+        emptyContent.addView(emptyIcon, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        emptyTitle = label("", 23, appearance.ink, true);
         emptyTitle.setGravity(Gravity.CENTER);
-        emptyPanel.addView(emptyTitle);
-        emptyDetail = label("", 14, appearance.muted, false);
+        if (Build.VERSION.SDK_INT >= 28) emptyTitle.setAccessibilityHeading(true);
+        addTop(emptyContent, emptyTitle, 12);
+        emptyDetail = label("", 15, appearance.muted, false);
         emptyDetail.setGravity(Gravity.CENTER);
-        addTop(emptyPanel, emptyDetail, 8);
+        emptyDetail.setLineSpacing(dp(2), 1f);
+        addTop(emptyContent, emptyDetail, 7);
+        emptyPrimary = button("", true);
+        emptyPrimary.setMinHeight(dp(48));
+        addTop(emptyContent, emptyPrimary, 16);
+        emptySecondary = button("", false);
+        emptySecondary.setMinHeight(dp(48));
+        addTop(emptyContent, emptySecondary, 4);
+        emptyPanel.addView(emptyContent, new ScrollView.LayoutParams(-1, -2));
+        updateEmptyViewport();
         catalogPane.addView(emptyPanel, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(catalogPane, new LinearLayout.LayoutParams(-1, 0, 1));
         collectionPane = new ScrollView(this);
@@ -631,6 +664,18 @@ public final class MainActivity extends Activity {
         root.requestFocus();
     }
 
+    private void updateEmptyViewport() {
+        if (emptyContent == null || emptyIcon == null) return;
+        emptyIcon.setVisibility(keyboardVisible ? View.GONE : View.VISIBLE);
+        emptyContent.setGravity(keyboardVisible ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER);
+        emptyContent.setPadding(dp(24), dp(keyboardVisible ? 0 : 15), dp(24), dp(keyboardVisible ? 8 : 25));
+    }
+
+    private void updateNavigationVisibility() {
+        if (navigation != null) navigation.setVisibility(auxiliaryPage == 0 && !keyboardVisible
+                ? View.VISIBLE : View.GONE);
+    }
+
     private void updateTab() {
         if (navigation == null) return;
         cancelDiscoveryCovers();
@@ -638,7 +683,7 @@ public final class MainActivity extends Activity {
         boolean primary = auxiliaryPage == 0;
         if (!primary || tab != TAB_DISCOVER) discoveryInput = null;
         mainHeader.setVisibility(primary ? View.VISIBLE : View.GONE);
-        navigation.setVisibility(primary ? View.VISIBLE : View.GONE);
+        updateNavigationVisibility();
         auxiliaryPane.setVisibility(primary ? View.GONE : View.VISIBLE);
         catalogPane.setVisibility(primary && tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
         collectionPane.setVisibility(primary && tab != TAB_CATALOG ? View.VISIBLE : View.GONE);
@@ -647,12 +692,13 @@ public final class MainActivity extends Activity {
             renderAuxiliary();
             return;
         }
-        topTitle.setText(tab == TAB_SHELF ? "Полка" : tab == TAB_DISCOVER ? "Открытия" : "Каталог");
+        topTitle.setText(tab == TAB_SHELF ? "Полка" : tab == TAB_DISCOVER ? "Подборки" : "Каталог");
         sourceLabel.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
+        addSourceButton.setVisibility(tab == TAB_CATALOG ? View.VISIBLE : View.GONE);
         navigation.removeAllViews();
-        String[] titles = {"Каталог", "Открытия", "Полка"};
+        String[] titles = {"Каталог", "Подборки", "Полка"};
         int[] icons = {R.drawable.ic_nav_catalog, R.drawable.ic_nav_explore, R.drawable.ic_nav_shelf};
-        for (int destination : new int[]{TAB_DISCOVER, TAB_CATALOG, TAB_SHELF}) {
+        for (int destination : new int[]{TAB_CATALOG, TAB_DISCOVER, TAB_SHELF}) {
             boolean selected = tab == destination;
             LinearLayout target = vertical();
             target.setGravity(Gravity.CENTER);
@@ -667,6 +713,7 @@ public final class MainActivity extends Activity {
             TextView name = label(titles[destination], 11, selected ? appearance.accent : appearance.muted, true);
             name.setGravity(Gravity.CENTER);
             target.addView(name);
+            name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             target.setContentDescription(titles[destination]);
             target.setFocusable(true);
             target.setSelected(selected);
@@ -711,6 +758,29 @@ public final class MainActivity extends Activity {
         int request = ++discoveryRequest;
         boolean restoreFocus = discoveryInput != null && discoveryInput.hasFocus();
         LinearLayout body = collectionBody();
+        List<CatalogSearch.Source> targets = allSearchSources();
+        if (targets.isEmpty()) {
+            discoveryInput = null;
+            boolean loading = restoringLibrary || automaticIndex.active();
+            LinearLayout panel = vertical();
+            panel.setPadding(dp(18), dp(18), dp(18), dp(18));
+            panel.setBackground(round(appearance.card, 20, appearance.surfaceOutline));
+            TextView title = label(loading ? "Готовлю подборки…" : "Подборки из твоих библиотек",
+                    21, appearance.ink, true);
+            if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+            panel.addView(title);
+            addTop(panel, label(loading ? "Они появятся после индексации."
+                    : "Подключи источник, чтобы увидеть жанры, рейтинги и случайные рекомендации.",
+                    14, appearance.muted, false), 8);
+            if (!loading) {
+                Button add = button("Добавить источник", true);
+                add.setMinHeight(dp(48));
+                add.setOnClickListener(view -> showAddSource());
+                addTop(panel, add, 14);
+            }
+            addTop(body, panel, 4);
+            return;
+        }
         EditText discoverSearch = searchInput();
         discoveryInput = discoverSearch;
         discoverSearch.setText(discoveryQuery);
@@ -744,19 +814,8 @@ public final class MainActivity extends Activity {
             appendChip(modes, option);
         }
         addTop(body, modes, 12);
-        List<CatalogSearch.Source> targets = allSearchSources();
         LinearLayout shelves = vertical();
         addTop(body, shelves, 14);
-        if (targets.isEmpty()) {
-            TextView note = label(restoringLibrary || automaticIndex.active() ? "Готовлю библиотеки"
-                    : "Подключи библиотеку книг", 22, appearance.ink, false);
-            note.setTypeface(Appearance.serif());
-            addTop(shelves, note, 8);
-            Button add = button("Источники книг", true);
-            add.setOnClickListener(view -> showSources());
-            addTop(shelves, add, 14);
-            return;
-        }
         int type = discoveryMedia;
         Set<String> excluded = new LinkedHashSet<>(excludedGenres);
         details.execute(() -> {
@@ -1413,27 +1472,52 @@ public final class MainActivity extends Activity {
         boolean ready = catalogSize > 0;
         boolean authorPage = ready && !authorFilter.isEmpty();
         IndexedSource scoped = indexedSource(scopeId);
-        sourceLabel.setText(authorPage ? "Книги автора · " + authorFilter
-                : !ready ? "Локальный каталог" : (scoped == null ? "Все библиотеки" : scoped.source.name)
-                + " · " + number(catalogSize) + " записей");
-        importButton.setVisibility(ready ? View.GONE : View.VISIBLE);
+        sourceLabel.setText(authorPage ? "Книги автора: " + authorFilter
+                : !ready ? "Книги из твоих источников"
+                : (scoped == null ? "" : scoped.source.name + " · ") + UiCopy.catalogCount(catalogSize));
         backToCatalog.setVisibility(authorPage ? View.VISIBLE : View.GONE);
         catalogSearchBar.setVisibility(ready ? View.VISIBLE : View.GONE);
         search.setHint(authorPage ? "Поиск по книгам автора" : "Название, автор или серия");
         browseActions.setVisibility(ready ? View.VISIBLE : View.GONE);
-        currentSource.setVisibility(ready ? View.VISIBLE : View.GONE);
-        currentSource.setText(scoped == null ? "Библиотеки" : "Библиотека");
-        mediaButton.setVisibility(ready ? View.VISIBLE : View.GONE);
-        mediaButton.setText(mediaFilter == 1 ? "Текстовые книги" : mediaFilter == 2 ? "Аудиокниги" : "Текст и аудио");
+        currentSource.setText(scoped == null ? "Источники" : "1 источник");
+        currentSource.setContentDescription(scoped == null ? "Выбрать источники. Все библиотеки"
+                : "Выбрать источники. Сейчас: " + scoped.source.name);
+        mediaButton.setText(mediaFilter == 1 ? "Книги" : mediaFilter == 2 ? "Аудио" : "Формат");
+        mediaButton.setContentDescription("Формат: " + (mediaFilter == 1 ? "текстовые книги"
+                : mediaFilter == 2 ? "аудиокниги" : "текст и аудио"));
         randomButton.setEnabled(running == null);
         boolean ratingSort = ready && sortOrder == CatalogDb.ORDER_RATING;
         ratingsButton.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
         ratingsButton.setEnabled(running == null);
-        ratingsHint.setVisibility(ratingSort ? View.VISIBLE : View.GONE);
         String applied = BrowseFiltersDialog.summary(filterLanguage, filterGenre, excludedGenres, sortOrder);
         filtersButton.setText(applied.isEmpty() ? "Фильтры" : "Фильтры •");
-        activeFilters.setText(applied);
+        filtersButton.setContentDescription(applied.isEmpty() ? "Фильтры и сортировка"
+                : "Фильтры и сортировка. Активно: " + applied);
+        activeFilters.setText(applied.isEmpty() ? "" : "Активно: " + applied);
         activeFilters.setVisibility(ready && !applied.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void addBrowseButton(Button button) {
+        button.setMinimumHeight(dp(48));
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(3), dp(4), dp(3), dp(4));
+        button.setMaxLines(2);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        if (browseActions.getChildCount() != 0) params.setMarginStart(dp(6));
+        browseActions.addView(button, params);
+    }
+
+    private void applyBrowseFilters(String language, String genre, Set<String> excluded, int order) {
+        filterLanguage = language;
+        filterGenre = genre;
+        excludedGenres = new LinkedHashSet<>(excluded);
+        sortOrder = order;
+        preferences.edit().putString("filter-language", language).putString("filter-genre", genre)
+                .putStringSet("filter-genre-excluded", new LinkedHashSet<>(excludedGenres))
+                .putInt("sort-order", order).apply();
+        updateBrowseControls();
+        resetSearch(false);
     }
 
     private void showAuthor(String author) {
@@ -1484,19 +1568,7 @@ public final class MainActivity extends Activity {
                     if (catalogSize == 0) return;
                     new BrowseFiltersDialog(this, appearance, new ArrayList<>(languages), new ArrayList<>(genres),
                             filterLanguage, filterGenre,
-                            excludedGenres, sortOrder, (language, genre, excluded, order) -> {
-                                filterLanguage = language;
-                                filterGenre = genre;
-                                excludedGenres = new LinkedHashSet<>(excluded);
-                                sortOrder = order;
-                                SharedPreferences.Editor edits = preferences.edit().putString("filter-language", language)
-                                        .putString("filter-genre", genre)
-                                        .putStringSet("filter-genre-excluded", new LinkedHashSet<>(excludedGenres))
-                                        .putInt("sort-order", order);
-                                edits.apply();
-                                updateBrowseControls();
-                                resetSearch(false);
-                            }).show();
+                            excludedGenres, sortOrder, this::applyBrowseFilters).show();
                 });
             } catch (RuntimeException error) {
                 post(() -> {
@@ -1593,30 +1665,43 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void emptyAction(Button button, String text, Runnable action) {
+        button.setVisibility(action == null ? View.GONE : View.VISIBLE);
+        button.setOnClickListener(action == null ? null : view -> action.run());
+        button.setText(text);
+    }
+
     private void showResults() {
-        if (!books.isEmpty()) {
-            list.setVisibility(View.VISIBLE);
-            emptyPanel.setVisibility(View.GONE);
-            return;
-        }
-        list.setVisibility(View.GONE);
-        emptyPanel.setVisibility(View.VISIBLE);
-        if (restoringLibrary) {
-            emptyTitle.setText("Открываю сохранённый каталог…");
+        boolean empty = books.isEmpty();
+        list.setVisibility(empty ? View.GONE : View.VISIBLE);
+        emptyPanel.setVisibility(empty ? View.VISIBLE : View.GONE);
+        if (!empty) return;
+        emptyAction(emptyPrimary, "", null);
+        emptyAction(emptySecondary, "", null);
+        if (restoringLibrary || paging || (catalogSize > 0 && hasMore)) {
+            emptyTitle.setText(restoringLibrary ? "Открываю каталог…" : "Ищу книги…");
             emptyDetail.setText("");
         } else if (catalogSize == 0) {
             boolean scanning = automaticIndex.active();
-            emptyTitle.setText(scanning ? "Готовлю библиотеки к поиску" : "Добавь архив с источниками");
-            emptyDetail.setText(scanning ? "Книги появятся здесь по мере индексации."
-                    : "Выбери ZIP или .torrent. OPDS можно добавить в настройках.");
-        } else if (paging || hasMore) {
-            emptyTitle.setText("Поиск…");
-            emptyDetail.setText("");
+            emptyTitle.setText(scanning ? "Готовлю каталог…" : "Подключи первую библиотеку");
+            emptyDetail.setText(scanning ? "Здесь появятся книги, когда индекс будет готов."
+                    : "Добавь ZIP, торрент, magnet-ссылку или каталог OPDS.");
+            if (!scanning) emptyAction(emptyPrimary, "Добавить источник", this::showAddSource);
+            if (!sourceRegistry.all().isEmpty()) emptyAction(emptySecondary, "Управление источниками", this::showSources);
         } else {
-            emptyTitle.setText("Книги не найдены");
-            emptyDetail.setText(!filterLanguage.isEmpty() || !filterGenre.isEmpty() || !excludedGenres.isEmpty()
-                    ? "Попробуй изменить язык, жанр или чёрный список в фильтрах."
+            boolean filtered = mediaFilter != 0 || !filterLanguage.isEmpty() || !filterGenre.isEmpty()
+                    || !excludedGenres.isEmpty();
+            emptyTitle.setText("Ничего не найдено");
+            emptyDetail.setText(filtered ? "Попробуй ослабить фильтры или изменить запрос."
                     : "Попробуй часть названия, фамилию автора или серию.");
+            if (filtered) emptyAction(emptyPrimary, "Сбросить фильтры", () -> {
+                mediaFilter = 0;
+                applyBrowseFilters("", "", Collections.emptySet(), CatalogDb.ORDER_DEFAULT);
+            });
+            if (!query.isEmpty()) emptyAction(filtered ? emptySecondary : emptyPrimary,
+                    "Очистить запрос", () -> search.setText(""));
+            else if (!filtered && !authorFilter.isEmpty()) emptyAction(emptyPrimary,
+                    "Вернуться к каталогу", this::leaveAuthor);
         }
     }
 
@@ -2839,8 +2924,8 @@ public final class MainActivity extends Activity {
         cancelAnnotationTask();
         Task task = new Task(null);
         running = task;
-        importButton.setEnabled(false);
         menu.setEnabled(false);
+        addSourceButton.setEnabled(false);
         randomButton.setEnabled(false);
         ratingsButton.setEnabled(false);
         showStatus(initial, false, "Отмена");
@@ -2867,8 +2952,8 @@ public final class MainActivity extends Activity {
     private void finish(Task task, String text, boolean error, Runnable action) {
         if (running != task) return;
         running = null;
-        importButton.setEnabled(true);
         menu.setEnabled(true);
+        addSourceButton.setEnabled(true);
         randomButton.setEnabled(true);
         ratingsButton.setEnabled(true);
         if (text == null) statusPanel.setVisibility(View.GONE);
@@ -3073,7 +3158,7 @@ public final class MainActivity extends Activity {
         input.setHint("Название, автор или серия");
         input.setTextColor(appearance.ink);
         input.setHintTextColor(appearance.muted);
-        input.setTextSize(15);
+        input.setTextSize(16);
         input.setPadding(dp(5), dp(8), dp(6), dp(8));
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -3092,7 +3177,7 @@ public final class MainActivity extends Activity {
         symbolSize.rightMargin = dp(7);
         bar.addView(symbol, symbolSize);
         bar.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(trailing, new LinearLayout.LayoutParams(dp(46), dp(48)));
+        bar.addView(trailing, new LinearLayout.LayoutParams(dp(48), dp(48)));
         bar.setOnClickListener(view -> {
             input.requestFocus();
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
@@ -3116,8 +3201,8 @@ public final class MainActivity extends Activity {
 
     private void appendChip(LinearLayout row, Button option) {
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, -2);
-        option.setMinimumHeight(dp(46));
-        option.setMinHeight(dp(46));
+        option.setMinimumHeight(dp(48));
+        option.setMinHeight(dp(48));
         if (row.getChildCount() > 0) size.leftMargin = dp(8);
         row.addView(option, size);
     }
@@ -3200,18 +3285,18 @@ public final class MainActivity extends Activity {
                 rowViews = (BookRow) wrapper.getTag();
             } else {
                 wrapper = horizontal();
-                wrapper.setPadding(dp(2), dp(11), dp(2), dp(11));
+                wrapper.setPadding(dp(1), dp(11), dp(1), dp(11));
                 wrapper.setGravity(Gravity.CENTER_VERTICAL);
                 ImageView cover = coverPlaceholder(9);
-                LinearLayout.LayoutParams coverSpace = new LinearLayout.LayoutParams(dp(43), dp(62));
+                LinearLayout.LayoutParams coverSpace = new LinearLayout.LayoutParams(dp(46), dp(66));
                 coverSpace.rightMargin = dp(13);
                 wrapper.addView(cover, coverSpace);
                 LinearLayout body = vertical();
                 wrapper.addView(body, new LinearLayout.LayoutParams(0, -2, 1));
-                TextView title = label("", 15, appearance.ink, true);
+                TextView title = label("", 17, appearance.ink, true);
                 title.setMaxLines(3);
                 body.addView(title);
-                TextView detail = label("", 12, appearance.muted, false);
+                TextView detail = label("", 13, appearance.muted, false);
                 detail.setMaxLines(2);
                 addTop(body, detail, 3);
                 TextView score = label("", 11, appearance.rating, true);
