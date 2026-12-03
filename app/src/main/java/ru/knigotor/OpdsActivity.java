@@ -48,6 +48,7 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -65,10 +66,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public final class OpdsActivity extends Activity {
-    public static final String EXTRA_URL = "ru.knigotor.opds.URL";
-    public static final String EXTRA_NAME = "ru.knigotor.opds.NAME";
-    public static final String EXTRA_USERNAME = "ru.knigotor.opds.USERNAME";
-    public static final String EXTRA_PASSWORD = "ru.knigotor.opds.PASSWORD";
+    static final String EXTRA_SOURCE_ID = "ru.knigotor.opds.SOURCE_ID";
 
     private static final int SAVE_DOCUMENT = 1;
     private static final int MAX_CONVERSION_FB2 = 32 * 1024 * 1024;
@@ -104,17 +102,19 @@ public final class OpdsActivity extends Activity {
         appearance = Appearance.resolve(this);
         setTheme(appearance.themeResource());
         super.onCreate(state);
-        sourceName = nonBlank(getIntent().getStringExtra(EXTRA_NAME), "OPDS-каталог");
+        SourceRegistry registry = SourceRegistry.get(this);
+        SourceRegistry.Source source = registry.find(getIntent().getStringExtra(EXTRA_SOURCE_ID));
+        sourceName = source == null ? "OPDS-каталог" : nonBlank(source.name, "OPDS-каталог");
         buildView();
         try {
-            startUri = new URI(nonBlank(getIntent().getStringExtra(EXTRA_URL), ""));
-            if (!("https".equalsIgnoreCase(startUri.getScheme()) || "http".equalsIgnoreCase(startUri.getScheme()))
-                    || startUri.getHost() == null || startUri.getUserInfo() != null) {
-                throw new IllegalArgumentException();
-            }
-            credentials = new OpdsClient.Credentials(startUri, getIntent().getStringExtra(EXTRA_USERNAME),
-                    getIntent().getStringExtra(EXTRA_PASSWORD));
-        } catch (Exception invalidSource) {
+            if (source == null || !source.opds()) throw new IOException("Источник уже отключён.");
+            startUri = new URI(source.url);
+            credentials = new OpdsClient.Credentials(startUri, source.username, registry.opdsPassword(source.id));
+        } catch (IOException | IllegalArgumentException invalidSource) {
+            status(invalidSource.getMessage(), true, false, null, null);
+            reloadButton.setEnabled(false);
+            return;
+        } catch (URISyntaxException invalidAddress) {
             status("Некорректный адрес OPDS-каталога.", true, false, null, null);
             reloadButton.setEnabled(false);
             return;

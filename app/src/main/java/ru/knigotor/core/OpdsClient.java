@@ -66,13 +66,23 @@ public final class OpdsClient {
             origin = validHttp(catalogUri);
             if (origin == null) throw new IllegalArgumentException("Нужен URL каталога HTTP(S).");
             String user = value(username);
+            if ((!user.isEmpty() || !value(password).isEmpty()) && !https(origin)) {
+                throw new IllegalArgumentException("Для OPDS с логином или паролем нужен адрес https://.");
+            }
             if (user.indexOf(':') >= 0) throw new IllegalArgumentException("Имя пользователя не может содержать двоеточие.");
+            if (user.isEmpty() && !value(password).isEmpty()) {
+                throw new IllegalArgumentException("Для пароля OPDS нужен логин. Добавь каталог заново.");
+            }
             authorization = user.isEmpty() ? null : "Basic " + Base64.getEncoder().encodeToString(
                     (user + ":" + value(password)).getBytes(StandardCharsets.UTF_8));
         }
 
-        private String forUri(URI uri) {
-            return sameOrigin(origin, uri) ? authorization : null;
+        String forUri(URI uri) {
+            return https(uri) && sameOrigin(origin, uri) ? authorization : null;
+        }
+
+        private static boolean https(URI uri) {
+            return "https".equalsIgnoreCase(uri.getScheme());
         }
     }
 

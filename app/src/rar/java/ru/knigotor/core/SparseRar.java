@@ -20,6 +20,10 @@ public final class SparseRar {
     private SparseRar() {
     }
 
+    public static boolean isSupported() {
+        return true;
+    }
+
     /** Lets an overlaid library try the older archive only after a confirmed miss. */
     public static final class EntryNotFoundException extends IOException {
         EntryNotFoundException() {

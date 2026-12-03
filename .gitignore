@@ -1,0 +1,34 @@
+# Local Android/Gradle state and build outputs
+.gradle/
+.idea/
+*.iml
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+local.properties
+captures/
+*.apk
+*.aab
+
+# Private signing config and other local secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+keystore.properties
+signing.properties
+
+# Local books, catalogues and distributions, never commit
+*.torrent
+*.inpx
+*.fb2
+*.epub
+*.mobi
+*.azw
+*.azw3
+*.rar
+*.iso
+*.zip

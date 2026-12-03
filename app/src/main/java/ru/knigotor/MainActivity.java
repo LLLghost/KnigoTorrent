@@ -1333,10 +1333,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openOpds(SourceRegistry.Source entry) {
-        Intent intent = new Intent(this, OpdsActivity.class).putExtra(OpdsActivity.EXTRA_URL, entry.url)
-                .putExtra(OpdsActivity.EXTRA_NAME, entry.name)
-                .putExtra(OpdsActivity.EXTRA_USERNAME, entry.username)
-                .putExtra(OpdsActivity.EXTRA_PASSWORD, entry.password);
+        Intent intent = new Intent(this, OpdsActivity.class).putExtra(OpdsActivity.EXTRA_SOURCE_ID, entry.id);
         startActivity(intent);
     }
 
@@ -2275,8 +2272,9 @@ public final class MainActivity extends Activity {
             IOException missing = null;
             for (TorrentLibrary.Member archive : candidates) {
                 budget.check();
+                if (unsupportedRar(archive)) continue;
                 try (TorrentRanges data = opener.open(archive.part)) {
-                    if (!BookMedia.extension(archive.path).equals("rar")) {
+                    if (!rarArchive(archive)) {
                         try (InputStream input = SparseZip.openEntry(archive.range(data), archive.size, book.file)) {
                             return Fb2Metadata.read(input);
                         }
@@ -2329,7 +2327,12 @@ public final class MainActivity extends Activity {
     private void extractFromCandidates(Task task, List<TorrentLibrary.Member> candidates, String filename,
                                        File staging, OutputStream output) throws IOException {
         IOException notFound = null;
+        boolean skippedRar = false;
         for (TorrentLibrary.Member archive : candidates) {
+            if (unsupportedRar(archive)) {
+                skippedRar = true;
+                continue;
+            }
             try (TorrentRanges data = ranges(task, archive.part.file, archive.part.meta, staging, "Книга", true)) {
                 extract(archive, data, filename, output);
                 return;
@@ -2337,12 +2340,24 @@ public final class MainActivity extends Activity {
                 notFound = missing;
             }
         }
+        if (skippedRar) {
+            throw new IOException("Среди источников есть RAR. Чтобы проверить такие архивы, нужна сборка с поддержкой RAR.",
+                    notFound);
+        }
         throw new IOException("Книга не найдена ни в одном из архивов источника.", notFound);
+    }
+
+    private static boolean rarArchive(TorrentLibrary.Member archive) {
+        return BookMedia.extension(archive.path).equals("rar");
+    }
+
+    private static boolean unsupportedRar(TorrentLibrary.Member archive) {
+        return !SparseRar.isSupported() && rarArchive(archive);
     }
 
     private static void extract(TorrentLibrary.Member archive, TorrentRanges data, String filename,
                                 OutputStream output) throws IOException {
-        if (BookMedia.extension(archive.path).equals("rar")) {
+        if (rarArchive(archive)) {
             SparseRar.extract(archive.range(data), archive.size, filename, output);
         } else {
             SparseZip.extract(archive.range(data), archive.size, filename, output);
