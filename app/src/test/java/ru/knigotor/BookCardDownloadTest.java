@@ -6,7 +6,7 @@ import android.app.Dialog;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ListView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.junit.Test;
@@ -83,9 +83,26 @@ public class BookCardDownloadTest {
             assertEquals(text(R.string.book_choose_edition), button.getText().toString());
             button.performClick();
             AlertDialog chooser = (AlertDialog) field(card, "child");
-            ListView list = chooser.getListView();
-            assertEquals(text(R.string.book_unverified_edition_option, direct.name()), list.getAdapter().getItem(0));
-            list.performItemClick(list.getAdapter().getView(1, null, list), 1, list.getAdapter().getItemId(1));
+            View options = chooser.getWindow().getDecorView();
+            View unverified = find(options, text(R.string.book_edition_group_unverified), false);
+            View collections = find(options, text(R.string.book_available_in_collections), false);
+            assertNotNull(unverified);
+            assertNotNull(collections);
+            LinearLayout list = (LinearLayout) unverified.getParent();
+            View directRow = find(list, direct.name() + ", FB2", true);
+            View collectionRow = find(list, "A synthetic collection, " + bundle.name()
+                    + ", First story; second story", true);
+            assertNotNull(directRow);
+            assertNotNull(collectionRow);
+            assertEquals(5, list.getChildCount());
+            assertEquals(directRow, list.getChildAt(1));
+            View sectionDivider = list.getChildAt(2);
+            assertNotNull(sectionDivider.getBackground());
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, sectionDivider.getImportantForAccessibility());
+            assertEquals(collections, list.getChildAt(3));
+            assertEquals(collectionRow, list.getChildAt(4));
+            assertEquals(collectionRow, find(list, "First story; second story", false).getParent().getParent());
+            collectionRow.performClick();
             Dialog sheet = (Dialog) field(card, "child");
             View content = sheet.getWindow().getDecorView();
             assertNotNull(find(content, text(R.string.book_download_entire_collection), false));

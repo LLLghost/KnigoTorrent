@@ -178,6 +178,11 @@ final class BookCardDialog {
         }
     }
 
+    interface SeriesCoverLookup {
+        BookCovers.Request load(String title, String author, String isbn, String language,
+                                BookMetadataHints hints, boolean allowNetwork, BookCovers.Callback callback);
+    }
+
     private interface Route {}
 
     private static final class BookRoute implements Route {
@@ -254,6 +259,7 @@ final class BookCardDialog {
     private final BiConsumer<Book, MainActivity.Format> download;
     private final boolean needsMetadata;
     private final Runnable refreshMetadata;
+    private final SeriesCoverLookup seriesCoverLookup;
     private Screen active;
     private SeriesChoices seriesChoices;
     private EditionLookup editionLookup;
@@ -262,6 +268,17 @@ final class BookCardDialog {
                    AnnotationLookup annotationLookup, NumberEditor numberEditor, RatingLookup ratingLookup,
                    Consumer<String> openAuthor, BiConsumer<Book, MainActivity.Format> download,
                    boolean needsMetadata, Runnable refreshMetadata) {
+        this(activity, appearance, seriesLookup, annotationLookup, numberEditor, ratingLookup, openAuthor,
+                download, needsMetadata, refreshMetadata,
+                (title, author, isbn, language, hints, online, callback) -> BookCovers.get(activity)
+                        .load(title, author, isbn, language, hints.titles, hints.authors,
+                                hints.fantlabUrl, online, callback));
+    }
+
+    BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
+                   AnnotationLookup annotationLookup, NumberEditor numberEditor, RatingLookup ratingLookup,
+                   Consumer<String> openAuthor, BiConsumer<Book, MainActivity.Format> download,
+                   boolean needsMetadata, Runnable refreshMetadata, SeriesCoverLookup seriesCoverLookup) {
         this.activity = activity;
         this.appearance = appearance;
         this.seriesLookup = seriesLookup;
@@ -272,6 +289,7 @@ final class BookCardDialog {
         this.download = download;
         this.needsMetadata = needsMetadata;
         this.refreshMetadata = refreshMetadata;
+        this.seriesCoverLookup = seriesCoverLookup;
     }
 
     void setSeriesChoices(SeriesChoices choices) {
@@ -892,26 +910,69 @@ final class BookCardDialog {
             if (bookRoute.loadingChoices || active != this) return;
             List<LanguageChoice> languages = bookRoute.choices.languages;
             List<CollectionChoice> editions = bookRoute.choices.collections;
-            List<String> labels = new ArrayList<>(languages.size() + editions.size());
-            int directLabel = bookRoute.unverifiedEdition()
-                    ? R.string.book_unverified_edition_option : R.string.book_standalone_edition;
-            for (LanguageChoice language : languages) labels.add(text(directLabel, language.name()));
-            for (CollectionChoice edition : editions) {
-                labels.add(edition.contents.isEmpty() ? edition.label() : edition.label() + "\n" + edition.contents);
+            if (languages.isEmpty() && editions.isEmpty()) return;
+
+            ScrollView scroll = new SheetScrollView();
+            LinearLayout options = column();
+            options.setPaddingRelative(dp(24), dp(4), dp(24), dp(4));
+            if (!languages.isEmpty()) {
+                addEditionHeading(options, bookRoute.unverifiedEdition()
+                        ? R.string.book_edition_group_unverified : R.string.book_edition_group_standalone);
+                for (int index = 0; index < languages.size(); index++) {
+                    if (index > 0) divider(options);
+                    LanguageChoice language = languages.get(index);
+                    addEditionOption(options, language.name(),
+                            language.downloadable() ? downloadFormats(language) : "", "", () -> {
+                                bookRoute.selectedLanguage = language.language;
+                                updateChoiceLabels();
+                                showFormats(language, null);
+                            });
+                }
             }
+            if (!editions.isEmpty()) {
+                if (!languages.isEmpty()) divider(options);
+                addEditionHeading(options, R.string.book_available_in_collections);
+                for (int index = 0; index < editions.size(); index++) {
+                    if (index > 0) divider(options);
+                    CollectionChoice edition = editions.get(index);
+                    addEditionOption(options, edition.title, edition.choice.name(), edition.contents,
+                            () -> showFormats(edition.choice, edition));
+                }
+            }
+            scroll.addView(options, new ScrollView.LayoutParams(-1, -2));
             showChild(new AlertDialog.Builder(activity).setTitle(text(R.string.book_edition_to_download))
-                    .setItems(labels.toArray(new String[0]), (picker, index) -> {
-                        if (active != this) return;
-                        if (index >= languages.size()) {
-                            CollectionChoice edition = editions.get(index - languages.size());
-                            showFormats(edition.choice, edition);
-                        } else {
-                            LanguageChoice language = languages.get(index);
-                            bookRoute.selectedLanguage = language.language;
-                            updateChoiceLabels();
-                            showFormats(language, null);
-                        }
-                    }).setNegativeButton(text(R.string.book_cancel), null).create());
+                    .setView(scroll).setNegativeButton(text(R.string.book_cancel), null).create());
+        }
+
+        private void addEditionHeading(LinearLayout options, int title) {
+            TextView heading = label(text(title), 13, appearance.accent, true);
+            heading.setPadding(0, dp(11), 0, dp(3));
+            accessibilityHeading(heading);
+            options.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        private void addEditionOption(LinearLayout options, String title, String detail,
+                                      String contents, Runnable onClick) {
+            LinearLayout line = row();
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setMinimumHeight(dp(52));
+            line.setPadding(0, dp(8), 0, dp(8));
+            LinearLayout copy = column();
+            copy.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            copy.addView(label(title, 16, appearance.ink, true));
+            if (!detail.isEmpty()) add(copy, label(detail, 13, appearance.muted, false), 2);
+            if (!contents.isEmpty()) add(copy, label(contents, 13, appearance.muted, false), 4);
+            LinearLayout.LayoutParams copySpace = new LinearLayout.LayoutParams(0, -2, 1);
+            copySpace.setMarginEnd(dp(8));
+            line.addView(copy, copySpace);
+            line.addView(symbol(R.drawable.ic_ui_next, appearance.accent));
+            line.setContentDescription(title + (detail.isEmpty() ? "" : ", " + detail)
+                    + (contents.isEmpty() ? "" : ", " + contents));
+            accessibilityButton(line);
+            action(line, 8, () -> {
+                if (active == this) onClick.run();
+            });
+            options.addView(line, new LinearLayout.LayoutParams(-1, -2));
         }
 
         private void showFormats(LanguageChoice selected, CollectionChoice edition) {
@@ -1434,7 +1495,7 @@ final class BookCardDialog {
             addToStack(groups, result.unnumbered);
             stack.setVisibility(groups.isEmpty() ? View.GONE : View.VISIBLE);
             for (int i = groups.size() - 1; i >= 0; i--) {
-                Book book = groups.get(i).primary;
+                SeriesOrder.Group group = groups.get(i);
                 ImageView cover = cover();
                 FrameLayout.LayoutParams art = new FrameLayout.LayoutParams(dp(48), dp(68), Gravity.CENTER);
                 if (groups.size() > 1) {
@@ -1442,12 +1503,21 @@ final class BookCardDialog {
                     cover.setTranslationX(dp(i == 0 ? 13 : -12));
                 }
                 stack.addView(cover, art);
-                BookCovers.Request request = BookCovers.get(activity).load(book.title, book.author,
-                        anchor.book.sameBook(book) ? anchor.choices.isbn : "", book.language, true, bitmap -> {
-                            if (active == this && bitmap != null) cover.setImageBitmap(bitmap);
-                        });
+                BookCovers.Request request = loadSeriesCover(group, bitmap -> {
+                    if (active == this && bitmap != null) cover.setImageBitmap(bitmap);
+                });
                 coverRequests.add(request);
             }
+        }
+
+        private BookCovers.Request loadSeriesCover(SeriesOrder.Group group, BookCovers.Callback callback) {
+            Book book = group.primary;
+            boolean sameEdition = anchor.book.sameBook(book);
+            String isbn = sameEdition ? anchor.choices.isbn : "";
+            String title = sameEdition ? anchor.catalogTitle() : cleanTitle(group.title);
+            if (title.isEmpty()) title = cleanTitle(book.title);
+            BookMetadataHints hints = BookMetadataHints.forSeriesGroup(group, isbn);
+            return seriesCoverLookup.load(title, book.author, isbn, book.language, hints, true, callback);
         }
 
         private void addToStack(List<SeriesOrder.Group> selected, List<SeriesOrder.Group> candidates) {
@@ -1600,15 +1670,13 @@ final class BookCardDialog {
                     LinearLayout copy = column();
                     TextView title = label("", 16, appearance.ink, true);
                     TextView author = label("", 13, appearance.muted, false);
-                    TextView current = label(text(R.string.book_current_book), 12, appearance.accent, true);
                     copy.addView(title);
                     add(copy, author, 3);
-                    add(copy, current, 2);
                     body.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
                     body.addView(symbol(R.drawable.ic_ui_next, appearance.ink));
                     holder.addView(body, new LinearLayout.LayoutParams(-1, -2));
-                    View line = divider(holder);
-                    cell = new SeriesCell(body, number, cover, title, author, current, line);
+                    divider(holder);
+                    cell = new SeriesCell(number, cover, title, author);
                     holder.setTag(cell);
                 }
                 bindCell(holder, cell, entry.group);
@@ -1617,7 +1685,6 @@ final class BookCardDialog {
 
             private void bindCell(LinearLayout holder, SeriesCell cell, SeriesOrder.Group group) {
                 Book book = group.primary;
-                boolean current = group.contains(anchor.book);
                 String position = group.position == null ? "" : displayNumber(group.position);
                 cell.number.setText(position);
                 cell.number.setVisibility(position.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1626,16 +1693,12 @@ final class BookCardDialog {
                 String caption = book.author + (book.author.isEmpty() || note.isEmpty() ? "" : " · ") + note;
                 cell.author.setText(caption);
                 cell.author.setVisibility(caption.isEmpty() ? View.GONE : View.VISIBLE);
-                cell.current.setVisibility(current ? View.VISIBLE : View.GONE);
-                cell.body.setBackground(current ? shape(appearance.soft, 15, 0) : null);
-                cell.line.setVisibility(current ? View.INVISIBLE : View.VISIBLE);
                 holder.setContentDescription((position.isEmpty() ? "" : text(R.string.book_series_book_position, position) + ", ")
-                        + group.title + (caption.isEmpty() ? "" : ", " + caption)
-                        + (current ? ", " + text(R.string.book_series_current_accessibility) : ""));
+                        + group.title + (caption.isEmpty() ? "" : ", " + caption));
                 cell.cancel();
                 cell.cover.setImageDrawable(null);
                 int token = ++cell.generation;
-                cell.request = BookCovers.get(activity).load(book.title, book.author, "", book.language, false, bitmap -> {
+                cell.request = loadSeriesCover(group, bitmap -> {
                     if (active == BookSeriesScreen.this && cell.generation == token && bitmap != null) {
                         cell.cover.setImageBitmap(bitmap);
                     }
@@ -1655,30 +1718,24 @@ final class BookCardDialog {
     }
 
     private static final class SeriesCell {
-        final LinearLayout body;
         final TextView number;
         final ImageView cover;
         final TextView title;
         final TextView author;
-        final TextView current;
-        final View line;
         BookCovers.Request request;
         int generation;
 
-        SeriesCell(LinearLayout body, TextView number, ImageView cover, TextView title,
-                   TextView author, TextView current, View line) {
-            this.body = body;
+        SeriesCell(TextView number, ImageView cover, TextView title, TextView author) {
             this.number = number;
             this.cover = cover;
             this.title = title;
             this.author = author;
-            this.current = current;
-            this.line = line;
         }
 
         void cancel() {
             generation++;
             if (request != null) request.cancel();
+            request = null;
         }
     }
 

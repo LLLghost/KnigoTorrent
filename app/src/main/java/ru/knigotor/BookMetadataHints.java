@@ -52,6 +52,18 @@ final class BookMetadataHints {
                 : new BookMetadataHints(Collections.singletonList(identity.title), Collections.emptyList(), "");
     }
 
+    static BookMetadataHints forSeriesGroup(SeriesOrder.Group group, String isbn) {
+        Inpx.Book book = group.primary;
+        BookMetadataHints hints = forBook(book, isbn);
+        if (!hints.fantlabUrl.isEmpty() || group.kind != SeriesOrder.Kind.BOOK || group.ambiguousEdition) return hints;
+
+        // The series resolver can confirm a standalone work from another local edition or
+        // a saved book number even when the visible row does not carry its ISBN.
+        String work = SeriesOrder.previewFantlabWorkUrl(book);
+        return work.isEmpty() ? hints : new BookMetadataHints(SeriesOrder.previewTitleAliases(book),
+                SeriesOrder.authorAliases(book), work);
+    }
+
     private static BookMetadataHints tolkien(int id, String... titles) {
         return new BookMetadataHints(Arrays.asList(titles), TOLKIEN, FANTLAB + id);
     }
