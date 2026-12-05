@@ -76,6 +76,104 @@ final class BookAnnotationProvider {
         return lookup(book, titleAliases, authorAliases, matchedWorkUrl, new OnlineRequest());
     }
 
+    static Result lookupCollection(CollectionMetadata metadata) throws IOException {
+        return lookupCollection(metadata, metadata::lookup, new OnlineRequest());
+    }
+
+    interface CollectionLookup {
+        CollectionMetadata.Details get() throws IOException;
+    }
+
+    static Result lookupCollection(CollectionMetadata metadata, CollectionLookup primary, Request request)
+            throws IOException {
+        IOException serviceError = null;
+        try {
+            CollectionMetadata.Details details = primary.get();
+            if (details != null) {
+                Result description = result(details.description, "Литрес", metadata.url);
+                if (description != null) return description;
+            }
+        } catch (IOException unavailable) {
+            checkInterrupted();
+            serviceError = unavailable;
+        }
+        Object data = request.get(FANTLAB_API + "/edition/" + metadata.fantlabId);
+        if (data instanceof JSONObject) {
+            JSONObject edition = (JSONObject) data;
+            JSONArray isbns = edition.optJSONArray("isbns");
+            if (edition.optInt("edition_id") == metadata.fantlabId && isbns != null) {
+                for (int i = 0; i < isbns.length(); i++) {
+                    if (metadata.isbn.equals(isbns.optString(i).replaceAll("[^0-9]", ""))) {
+                        return result(edition.optString("description"), "Фантлаб",
+                                FANTLAB_SITE + "/edition" + metadata.fantlabId);
+                    }
+                }
+            }
+        }
+        if (serviceError != null) throw serviceError;
+        return null;
+    }
+
+    static Result lookupCollection(Inpx.Book book, String isbn, CollectionMetadata preferred) throws IOException {
+        IOException serviceError = null;
+        if (preferred != null) {
+            try {
+                Result known = lookupCollection(preferred);
+                if (known != null) return known;
+            } catch (IOException unavailable) {
+                checkInterrupted();
+                serviceError = unavailable;
+            }
+        }
+        EditionMetadata.Edition edition = EditionMetadata.lookup(new EditionMetadata.Query(book, isbn));
+        if (edition != null && !edition.description.isEmpty()) {
+            return new Result(edition.description, "Фантлаб", edition.url());
+        }
+        if (serviceError != null) throw serviceError;
+        return null;
+    }
+
+    /** A verified work-level description, not an assertion about an indexed edition. */
+    static Result lookupWorkPreview(Inpx.Book book, List<String> titleAliases,
+                                    List<String> authorAliases, String knownWorkUrl) throws IOException {
+        return lookupWorkPreview(book, titleAliases, authorAliases, knownWorkUrl, new OnlineRequest());
+    }
+
+    static Result lookupWorkPreview(Inpx.Book book, List<String> titleAliases,
+                                    List<String> authorAliases, String knownWorkUrl,
+                                    Request request) throws IOException {
+        checkInterrupted();
+        long known = fantlabId(knownWorkUrl);
+        if (known <= 0 || titleAliases == null || titleAliases.isEmpty()) return null;
+        Names names = new Names(book, titleAliases, authorAliases, false);
+        if (names.titles.isEmpty() || names.authors.isEmpty()) return null;
+        Result direct = attempt(() -> fantlabWork(known, names, request, true));
+        if (direct != null) return direct;
+
+        // Only use the registered original-language title for the secondary search.
+        // A translated catalogue title can also denote a multi-work edition.
+        String title = latinName(titleAliases, false);
+        // Registered aliases place the natural-order original author name last.
+        String author = latinName(authorAliases, true);
+        if (author.isEmpty()) author = latinName(book.authors, false);
+        if (title.isEmpty() || author.isEmpty()) return null;
+        Names original = new Names(book, Collections.singletonList(title), authorAliases, false);
+        String authorQuery = author;
+        return attempt(() -> searchOpenLibrary(original, request, title, authorQuery, true));
+    }
+
+    private static String latinName(List<String> values, boolean fromEnd) {
+        if (values != null) {
+            for (int i = 0; i < values.size(); i++) {
+                String value = values.get(fromEnd ? values.size() - i - 1 : i);
+                if (value != null && value.length() <= MAX_QUERY_CHARS
+                        && hasScript(value, Character.UnicodeScript.LATIN)
+                        && !hasScript(value, Character.UnicodeScript.CYRILLIC)) return value.trim();
+            }
+        }
+        return "";
+    }
+
     static Result lookup(Inpx.Book book, List<String> aliases, String matchedWorkUrl, Request request)
             throws IOException {
         return lookup(book, aliases, Collections.emptyList(), matchedWorkUrl, request);
@@ -131,11 +229,17 @@ final class BookAnnotationProvider {
     }
 
     private static Result fantlabWork(long id, Names names, Request request) throws IOException {
+        return fantlabWork(id, names, request, false);
+    }
+
+    private static Result fantlabWork(long id, Names names, Request request, boolean preview) throws IOException {
         Object data = request.get(FANTLAB_API + "/work/" + id);
         if (!(data instanceof JSONObject)) return null;
         JSONObject work = (JSONObject) data;
         if (work.optLong("work_id", 0) != id || isSeries(work.optString("work_type"))
                 || isSeries(work.optString("work_type_name"))
+                || (preview && (isCollection(work.optString("work_type"))
+                || isCollection(work.optString("work_type_name"))))
                 || (!names.matchesTitle(work.optString("work_name"), work.optString("work_name_orig"))
                 && !names.matchesTitles(alternateTitles(work.opt("work_name_alts"))))) {
             return null;
@@ -160,8 +264,13 @@ final class BookAnnotationProvider {
     }
 
     private static Result searchOpenLibrary(Names names, Request request) throws IOException {
+        return searchOpenLibrary(names, request, names.queries.iterator().next(), names.authorQuery, false);
+    }
+
+    private static Result searchOpenLibrary(Names names, Request request, String title, String author,
+                                            boolean preview) throws IOException {
         Object data = request.get(OPEN_LIBRARY + "/search.json?limit=12&fields=key,title,alternative_title,author_name"
-                + "&title=" + encode(names.queries.iterator().next()) + "&author=" + encode(names.authorQuery));
+                + "&title=" + encode(title) + "&author=" + encode(author));
         JSONArray hits = data instanceof JSONObject ? ((JSONObject) data).optJSONArray("docs") : null;
         if (hits == null) return null;
         String found = null;
@@ -171,7 +280,7 @@ final class BookAnnotationProvider {
             Matcher key = OPEN_LIBRARY_WORK.matcher(item.optString("key"));
             if (!key.matches()
                     || (!names.matchesTitle(item.optString("title"))
-                    && !names.matchesTitles(strings(item.optJSONArray("alternative_title"))))
+                    && (preview || !names.matchesTitles(strings(item.optJSONArray("alternative_title")))))
                     || !names.matchesAuthors(strings(item.optJSONArray("author_name")))) continue;
             String path = "/works/" + key.group(1);
             if (found != null && !found.equals(path)) return null;
@@ -182,6 +291,7 @@ final class BookAnnotationProvider {
         if (!(detail instanceof JSONObject)) return null;
         JSONObject work = (JSONObject) detail;
         if (!found.equals(work.optString("key"))) return null;
+        if (preview && !names.matchesTitle(work.optString("title"))) return null;
         Object description = work.opt("description");
         String text = description instanceof String ? (String) description : description instanceof JSONObject
                 ? string((JSONObject) description, "value") : "";
@@ -222,6 +332,15 @@ final class BookAnnotationProvider {
         return normalized.equals("серия") || normalized.equals("книжная серия") || normalized.equals("series")
                 || normalized.equals("цикл") || normalized.endsWith(" цикл") || normalized.equals("подцикл")
                 || normalized.equals("cycle");
+    }
+
+    private static boolean isCollection(String type) {
+        String normalized = normalize(type);
+        return normalized.equals("сборник") || normalized.startsWith("сборник ")
+                || normalized.endsWith(" сборник")
+                || normalized.equals("антология") || normalized.equals("collection")
+                || normalized.startsWith("collection ") || normalized.endsWith(" collection")
+                || normalized.equals("anthology");
     }
 
     private static String encode(String value) throws IOException {
@@ -338,11 +457,15 @@ final class BookAnnotationProvider {
         final String authorQuery;
 
         Names(Inpx.Book book, List<String> titleAliases, List<String> authorAliases) {
+            this(book, titleAliases, authorAliases, true);
+        }
+
+        Names(Inpx.Book book, List<String> titleAliases, List<String> authorAliases, boolean useIndexedTitle) {
             authors = book.authors;
             this.authorAliases = authors.size() == 1 && authorAliases != null
                     ? authorAliases : Collections.emptyList();
             authorQuery = String.join(" ", authors);
-            addTitle(book.title);
+            if (useIndexedTitle) addTitle(book.title);
             if (titleAliases != null) {
                 for (String alias : titleAliases) addTitle(alias);
             }
@@ -385,7 +508,7 @@ final class BookAnnotationProvider {
         }
     }
 
-    private static final class OnlineRequest implements Request {
+    static final class OnlineRequest implements Request {
         private final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOOKUP_MILLIS);
 
         @Override public Object get(String location) throws IOException {

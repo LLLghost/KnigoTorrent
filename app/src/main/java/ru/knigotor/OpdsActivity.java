@@ -109,16 +109,20 @@ public final class OpdsActivity extends Activity {
         SourceRegistry.Source source = registry.find(getIntent().getStringExtra(EXTRA_SOURCE_ID));
         sourceName = source == null ? UiLanguage.text(R.string.opds_catalog) : nonBlank(source.name, UiLanguage.text(R.string.opds_catalog));
         buildView();
+        // The outstanding document picker result can arrive before any catalog job completes.
+        // This file was already downloaded, so saving it must not depend on the catalog still working.
+        restoreExport(state);
+        if (pendingExport != null) return;
         if (source == null || !source.opds()) {
             status(UiLanguage.text(R.string.source_disconnected), true, false, null, null);
             reloadButton.setEnabled(false);
             return;
         }
-        prepareSource(registry, source.id, state);
+        prepareSource(registry, source.id);
     }
 
-    private void prepareSource(SourceRegistry registry, String sourceId, Bundle state) {
-        Job job = new Job(() -> prepareSource(registry, sourceId, state));
+    private void prepareSource(SourceRegistry registry, String sourceId) {
+        Job job = new Job(() -> prepareSource(registry, sourceId));
         start(job, UiLanguage.text(R.string.opds_checking_settings), UiLanguage.text(R.string.opds_settings_read_failed), task -> {
             try {
                 SourceRegistry.Source source = registry.find(sourceId);
@@ -135,9 +139,8 @@ public final class OpdsActivity extends Activity {
         }, prepared -> {
             startUri = prepared.uri;
             credentials = prepared.credentials;
-            restoreExport(state);
             updateButtons();
-            if (pendingExport == null) openFeed(startUri, sourceName, false);
+            openFeed(startUri, sourceName, false);
         }, null);
     }
 
@@ -274,7 +277,10 @@ public final class OpdsActivity extends Activity {
     }
 
     private void reload() {
-        if (working == null && pendingExport == null && startUri != null) {
+        if (working != null || pendingExport != null) return;
+        if (startUri == null) {
+            prepareSource(SourceRegistry.get(this), getIntent().getStringExtra(EXTRA_SOURCE_ID));
+        } else {
             openFeed(page == null ? startUri : page.requested, page == null ? sourceName : page.label, false);
         }
     }
@@ -414,7 +420,7 @@ public final class OpdsActivity extends Activity {
     private void updateButtons() {
         boolean ready = working == null && pendingExport == null;
         searchButton.setEnabled(ready);
-        reloadButton.setEnabled(ready && startUri != null);
+        reloadButton.setEnabled(ready);
     }
 
     private void openEntry(OpdsClient.Entry entry) {
@@ -535,7 +541,7 @@ public final class OpdsActivity extends Activity {
             Uri saved = publishDownload(name, acquisition.mime,
                     output -> download(acquisition.link, output, task, Long.MAX_VALUE));
             recordShelf(saved, title, acquisition.mime);
-            return new Export(null, saved, name, title, acquisition.mime);
+            return new Export(null, saved, SavedDocuments.displayName(getContentResolver(), saved, name), title, acquisition.mime);
         }
         File prepared = File.createTempFile(TEMP_PREFIX, "." + acquisition.format, getCacheDir());
         boolean keep = false;
@@ -556,7 +562,7 @@ public final class OpdsActivity extends Activity {
                     }
                 });
                 recordShelf(saved, title, acquisition.mime);
-                return new Export(null, saved, name, title, acquisition.mime);
+                return new Export(null, saved, SavedDocuments.displayName(getContentResolver(), saved, name), title, acquisition.mime);
             }
             keep = true;
             return new Export(prepared, null, name, title, acquisition.mime);
@@ -617,6 +623,7 @@ public final class OpdsActivity extends Activity {
         if (progress.size == 0) throw new LoadError(UiLanguage.text(R.string.opds_empty_download));
     }
 
+    @android.annotation.TargetApi(29)
     private Uri publishDownload(String name, String mime, Writer writer) throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -717,7 +724,7 @@ public final class OpdsActivity extends Activity {
                 checkInterrupted();
                 saved = true;
                 if (persistReadGrant(uri, granted)) recordShelf(uri, export.title, export.mime);
-                return new Export(null, uri, export.name, export.title, export.mime);
+                return new Export(null, uri, SavedDocuments.displayName(getContentResolver(), uri, export.name), export.title, export.mime);
             } finally {
                 if (saved) remove(export.file);
                 else discardUnfinishedExport(export.file, uri);
@@ -734,6 +741,7 @@ public final class OpdsActivity extends Activity {
             return false;
         }
     }
+
 
     private void recordShelf(Uri uri, String title, String mime) {
         try {

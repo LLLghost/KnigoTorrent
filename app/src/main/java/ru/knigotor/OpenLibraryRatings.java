@@ -10,7 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
+import java.io.Reader;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
@@ -58,6 +59,9 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
     }
 
     private final Context context;
+    // SQLiteOpenHelper locks its instance while opening the database. Never hold that
+    // monitor across an import or a projection, or readers wait for the entire write.
+    private final ReentrantLock operations = new ReentrantLock();
 
     private OpenLibraryRatings(Context context) {
         super(context, "open-library-ratings-v1.db", null, 1);
@@ -112,12 +116,23 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
         return install(input, progress, date, allowed);
     }
 
-    private synchronized Snapshot install(InputStream input, LongConsumer progress, String expectedDate,
-                                          BooleanSupplier allowed) throws IOException {
+    private Snapshot install(InputStream input, LongConsumer progress, String expectedDate,
+                             BooleanSupplier allowed) throws IOException {
+        lockOperations();
+        try {
+            return installLocked(input, progress, expectedDate, allowed);
+        } finally {
+            operations.unlock();
+        }
+    }
+
+    private Snapshot installLocked(InputStream input, LongConsumer progress, String expectedDate,
+                                   BooleanSupplier allowed) throws IOException {
         if (input == null) throw invalid();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new GZIPInputStream(input, 64 * 1024), StandardCharsets.UTF_8.newDecoder()), 64 * 1024)) {
-            String first = line(reader);
+        try (Reader reader = new InputStreamReader(
+                new GZIPInputStream(input, 64 * 1024), StandardCharsets.UTF_8.newDecoder())) {
+            PackLines lines = new PackLines(reader);
+            String first = lines.read();
             if (first == null) throw invalid();
             JSONObject header = new JSONObject(first);
             String date = header.optString("snapshot");
@@ -139,7 +154,7 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
                 db.execSQL("DELETE FROM rating");
                 long rows = 0, characters = 0, pairs = 0;
                 String line;
-                while ((line = line(reader)) != null) {
+                while ((line = lines.read()) != null) {
                     TorrentRanges.checkInterrupted();
                     if ((rows & 4095) == 0 && !allowed.getAsBoolean()) throw new InterruptedIOException();
                     characters += line.length();
@@ -185,14 +200,49 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
         }
     }
 
-    private static String line(BufferedReader input) throws IOException {
-        StringBuilder value = new StringBuilder(256);
-        for (int c; (c = input.read()) != -1;) {
-            if (c == '\n') return value.toString();
-            if (c != '\r') value.append((char) c);
-            if (value.length() > MAX_LINE) throw invalid();
+    /** Read sections in bulk, but never allocate an unbounded string from a damaged gzip pack. */
+    private static final class PackLines {
+        private final Reader reader;
+        private final char[] buffer = new char[16 * 1024];
+        private final StringBuilder line = new StringBuilder(256);
+        private int position, end;
+
+        PackLines(Reader reader) { this.reader = reader; }
+
+        String read() throws IOException {
+            line.setLength(0);
+            while (true) {
+                if (position >= end) {
+                    end = reader.read(buffer);
+                    position = 0;
+                    if (end == -1) return line.length() == 0 ? null : finish();
+                }
+                int start = position;
+                while (position < end && buffer[position] != '\n') position++;
+                int count = position - start;
+                if (line.length() + count > MAX_LINE) throw invalid();
+                line.append(buffer, start, count);
+                if (position < end) {
+                    position++;
+                    return finish();
+                }
+            }
         }
-        return value.length() == 0 ? null : value.toString();
+
+        private String finish() {
+            int last = line.length() - 1;
+            if (last >= 0 && line.charAt(last) == '\r') line.setLength(last);
+            return line.toString();
+        }
+    }
+
+    private void lockOperations() throws InterruptedIOException {
+        try {
+            operations.lockInterruptibly();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException();
+        }
     }
 
     private static IOException invalid() {
@@ -239,9 +289,19 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
         }
     }
 
-    // Per-app singleton lock serializes the offline projection and pack installation. This work never calls a provider.
-    synchronized Projection applyTo(CatalogDb catalog, String sourceKey, BooleanSupplier allowed,
-                                      LongConsumer progress) throws IOException {
+    // Serialize projection and installation independently of SQLiteOpenHelper's monitor.
+    Projection applyTo(CatalogDb catalog, String sourceKey, BooleanSupplier allowed,
+                       LongConsumer progress) throws IOException {
+        lockOperations();
+        try {
+            return applyLocked(catalog, sourceKey, allowed, progress);
+        } finally {
+            operations.unlock();
+        }
+    }
+
+    private Projection applyLocked(CatalogDb catalog, String sourceKey, BooleanSupplier allowed,
+                                   LongConsumer progress) throws IOException {
         Snapshot snapshot = current();
         CatalogDb.OfflineRatingState state = catalog.offlineRatingState(sourceKey);
         if (snapshot == null || state == null || snapshot.token.equals(state.snapshot)) {
@@ -255,6 +315,8 @@ final class OpenLibraryRatings extends SQLiteOpenHelper {
             TorrentRanges.checkInterrupted();
             List<CatalogDb.RankedRow> page = catalog.discoveryWindow(sourceKey, lastId + 1, PAGE_SIZE);
             if (page.isEmpty()) {
+                TorrentRanges.checkInterrupted();
+                if (!allowed.getAsBoolean()) return new Projection(written, false);
                 return new Projection(written, catalog.finishOfflineRatings(sourceKey, state.revision, snapshot.token));
             }
             List<Match> matches = match(db, page);

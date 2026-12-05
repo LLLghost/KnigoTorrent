@@ -1,7 +1,6 @@
 package ru.knigotor;
 
 import android.content.Context;
-import android.util.Log;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -25,6 +24,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
@@ -33,6 +33,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** Downloads only publisher-controlled snapshots; catalogs and download history are never sent. */
 final class RatingsPackDownload {
     private static final URI BASE = URI.create("https://github.com/LLLghost/KnigoTorrent/releases/download/ratings-data/");
+    private static final ReentrantLock SYNC = new ReentrantLock();
     private static final int MANIFEST_LIMIT = 4096;
     private static final long PACK_LIMIT = 60L * 1024 * 1024;
     private static final Pattern DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
@@ -88,8 +89,36 @@ final class RatingsPackDownload {
     }
 
     // A manual request and a background update must not try to install the same pack together.
-    static synchronized Result update(Context context, Connection open, BooleanSupplier allowed,
-                                      LongConsumer transfer, LongConsumer imported) throws IOException {
+    static Result update(Context context, Connection open, BooleanSupplier allowed,
+                         LongConsumer transfer, LongConsumer imported) throws IOException {
+        return update(context, open, allowed, transfer, imported, () -> {}, n -> {});
+    }
+
+    static Result update(Context context, Connection open, BooleanSupplier allowed,
+                         LongConsumer transfer, LongConsumer imported, Runnable waiting,
+                         LongConsumer matching) throws IOException {
+        if (!allowed.getAsBoolean()) throw new InterruptedIOException();
+        if (!SYNC.tryLock()) {
+            waiting.run();
+            try {
+                while (!SYNC.tryLock(250, TimeUnit.MILLISECONDS)) {
+                    if (!allowed.getAsBoolean()) throw new InterruptedIOException();
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException();
+            }
+        }
+        try {
+            return updateLocked(context, open, allowed, transfer, imported, matching);
+        } finally {
+            SYNC.unlock();
+        }
+    }
+
+    private static Result updateLocked(Context context, Connection open, BooleanSupplier allowed,
+                                       LongConsumer transfer, LongConsumer imported,
+                                       LongConsumer matching) throws IOException {
         if (!allowed.getAsBoolean()) throw new InterruptedIOException();
         long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(5);
         ByteArrayOutputStream json = new ByteArrayOutputStream();
@@ -126,22 +155,53 @@ final class RatingsPackDownload {
             }
         }
         long matched = 0;
+        boolean[] wrotePage = {false};
         Set<String> seen = new HashSet<>();
-        for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
-            if (!allowed.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
-            if (source.opds()) continue;
-            String key = CatalogStores.indexedKey(context, source);
-            if (key == null || !seen.add(key)) continue;
-            try {
-                matched += ratings.applyTo(CatalogStores.open(context, key), key, allowed, n -> {}).matched;
-            } catch (InterruptedIOException interrupted) {
-                break;
-            } catch (IOException | RuntimeException ignored) {
-                Log.w("RatingsPackDownload", "Local catalog could not be updated");
+        try {
+            Exception failure = null;
+            for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
+                checkAllowed(allowed);
+                if (source.opds()) continue;
+                try {
+                    String key = CatalogStores.indexedKey(context, source);
+                    if (key == null || !seen.add(key)) continue;
+                    OpenLibraryRatings.Projection projection = ratings.applyTo(
+                            CatalogStores.open(context, key), key, allowed, count -> {
+                                wrotePage[0] = true;
+                                matching.accept(count);
+                            });
+                    matched += projection.matched;
+                    checkAllowed(allowed);
+                    if (!projection.completed && failure == null) {
+                        failure = new IOException("Local ratings projection incomplete");
+                    }
+                } catch (InterruptedIOException interrupted) {
+                    throw interrupted;
+                } catch (IOException | RuntimeException incomplete) {
+                    checkAllowed(allowed);
+                    if (failure == null) failure = incomplete;
+                }
             }
+            checkAllowed(allowed);
+            if (failure != null) throw new ProjectionIncompleteException(failure);
+            return new Result(current, downloaded, matched);
+        } finally {
+            // Projection commits each page independently. Already written scores
+            // are useful even if cancellation prevented checking the rest.
+            if (matched > 0 || wrotePage[0]) BackgroundRatings.scoresChanged();
         }
-        if (matched > 0) BackgroundRatings.scoresChanged();
-        return new Result(current, downloaded, matched);
+    }
+
+    static final class ProjectionIncompleteException extends IOException {
+        ProjectionIncompleteException(Throwable cause) {
+            super("Local ratings matching incomplete", cause);
+        }
+    }
+
+    private static void checkAllowed(BooleanSupplier allowed) throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted() || !allowed.getAsBoolean()) {
+            throw new InterruptedIOException();
+        }
     }
 
     private interface Bytes {

@@ -315,6 +315,8 @@ public final class TorrentReader implements AutoCloseable {
 
         torrent.piecePriority(piece, Priority.NORMAL);
         if (!started) {
+            // The native session can start paused independently of the torrent handle.
+            session.resume();
             torrent.resume();
             started = true;
         }

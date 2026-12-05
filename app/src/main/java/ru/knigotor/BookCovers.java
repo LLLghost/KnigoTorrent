@@ -95,6 +95,11 @@ final class BookCovers {
             return BookCovers.this.load(new Query(title, author, null, language, titleAliases, authorAliases,
                     verifiedFantlabWorkUrl), true, this, callback);
         }
+        Request loadEdition(String title, String author, String isbn, String language,
+                            BookMetadataHints.CoverIdentity identity, Callback callback) {
+            return BookCovers.this.load(new Query(title, author, isbn, language, Collections.emptyList(),
+                    Collections.emptyList(), "", identity), true, this, callback);
+        }
     }
 
     private static final String PREFERENCES = "book-covers";
@@ -172,13 +177,20 @@ final class BookCovers {
                 allowNetwork, null, callback);
     }
 
+    Request load(String title, String author, String isbn, String language, BookMetadataHints hints,
+                 BookMetadataHints.CoverIdentity identity, boolean allowNetwork, Callback callback) {
+        return load(new Query(title, author, isbn, language, hints.titles, hints.authors, hints.fantlabUrl, identity),
+                allowNetwork, null, callback);
+    }
+
     Discovery discovery() {
         return new Discovery();
     }
 
     private Request load(Query query, boolean allowNetwork, Discovery discovery, Callback callback) {
         String workKey = query.workKey();
-        String key = !query.isbn.isEmpty() ? digest("isbn\n" + query.isbn)
+        String key = query.identity != null && !query.identity.key.isEmpty() ? workKey
+                : !query.isbn.isEmpty() ? digest("isbn\n" + query.isbn)
                 : query.originalIsbn.isEmpty() ? workKey : digest("isbn\n" + query.originalIsbn);
         String alternate = key == null || key.equals(workKey) ? null : workKey;
         Request request = new Request();
@@ -268,11 +280,39 @@ final class BookCovers {
 
     private static byte[] findCover(Query query) throws IOException {
         List<Lookup> lookups = new ArrayList<>(4);
+        if (query.identity != null && query.identity.collection) {
+            if (query.identity.fantlabEdition > 0) {
+                int edition = query.identity.fantlabEdition;
+                lookups.add(() -> findFantlabEdition(edition));
+                // These two e-book listings contain the same verified sets of stories.
+                if (edition == 253933 || edition == 292244) {
+                    String id = edition == 253933 ? "43640738" : "62505101";
+                    lookups.add(() -> fetch(URI.create("https://cdn.litres.ru/pub/c/cover/" + id + ".jpg"),
+                            "litres.ru", FANT_COVERS, MAX_IMAGE_BYTES, "image/*"));
+                }
+            }
+            if (query.identity.editionQuery != null && query.identity.editionQuery.usable()) {
+                lookups.add(() -> {
+                    EditionMetadata.Edition verified = EditionMetadata.lookup(query.identity.editionQuery);
+                    if (verified == null) return null;
+                    byte[] image = fantlabImage(verified.cover);
+                    if (dimensions(image) != null || query.isbn.isEmpty()) return image;
+                    return openImage("isbn", query.isbn);
+                });
+            }
+            return firstImage(lookups);
+        }
+        if (query.identity != null && !query.identity.publisherIsbn.isEmpty()) {
+            String original = query.identity.publisherIsbn;
+            // Do not fall back to a same-title Russian omnibus for a standalone work.
+            lookups.add(() -> publisherCover(original));
+            lookups.add(() -> openImage("isbn", original));
+            return firstImage(lookups);
+        }
         if (!query.isbn.isEmpty()) lookups.add(() -> openImage("isbn", query.isbn));
         if (!query.originalIsbn.isEmpty()) {
             // The standalone 2018 edition is listed by Macmillan and Open Library.
-            lookups.add(() -> fetch(URI.create("https://mpd-biblio-covers.imgix.net/"
-                            + query.originalIsbn + ".jpg?w=420"), null, PUBLISHER_COVERS, MAX_IMAGE_BYTES, "image/*"));
+            lookups.add(() -> publisherCover(query.originalIsbn));
             if (!query.originalIsbn.equals(query.isbn)) lookups.add(() -> openImage("isbn", query.originalIsbn));
             lookups.add(() -> findFantlabWork(994841));
         } else if (!query.titleKey.isEmpty() && !query.authorKeys.isEmpty()) {
@@ -282,6 +322,15 @@ final class BookCovers {
             lookups.add(fantasyFirst ? fantlab : open);
             lookups.add(fantasyFirst ? open : fantlab);
         }
+        return firstImage(lookups);
+    }
+
+    private static byte[] publisherCover(String isbn) throws IOException {
+        return fetch(URI.create("https://mpd-biblio-covers.imgix.net/" + isbn + ".jpg?w=420"),
+                null, PUBLISHER_COVERS, MAX_IMAGE_BYTES, "image/*");
+    }
+
+    private static byte[] firstImage(List<Lookup> lookups) throws IOException {
         IOException failure = null;
         for (Lookup lookup : lookups) {
             try {
@@ -317,7 +366,18 @@ final class BookCovers {
         if (!(data instanceof JSONObject)) throw new IOException("Invalid FantLab work response");
         JSONObject work = (JSONObject) data;
         if (work.optLong("work_id", 0) != id) throw new IOException("Unexpected FantLab work");
-        String location = work.optString("image");
+        return fantlabImage(work.optString("image"));
+    }
+
+    private static byte[] findFantlabEdition(int id) throws IOException {
+        Object data = json(FANT_API + "/edition/" + id, FANTLAB);
+        if (!(data instanceof JSONObject)) return null;
+        JSONObject edition = (JSONObject) data;
+        if (edition.optInt("edition_id") != id) throw new IOException("Unexpected FantLab edition");
+        return fantlabImage(edition.optString("image"));
+    }
+
+    private static byte[] fantlabImage(String location) throws IOException {
         if (location.isEmpty()) return null;
         if (location.startsWith("//")) location = "https:" + location;
         else if (location.startsWith("/")) location = "https://fantlab.ru" + location;
@@ -617,13 +677,14 @@ final class BookCovers {
         }
     }
 
-    private static final class Query {
+    static final class Query {
         final String title;
         final String author;
         final String language;
         final String isbn;
         final String originalIsbn;
         final long fantlabWork;
+        final BookMetadataHints.CoverIdentity identity;
         final String titleKey;
         final List<String> authorKeys;
         final List<String> titles;
@@ -632,6 +693,12 @@ final class BookCovers {
 
         Query(String title, String author, String isbn, String language,
               List<String> titleAliases, List<String> authorAliases, String verifiedFantlabWorkUrl) {
+            this(title, author, isbn, language, titleAliases, authorAliases, verifiedFantlabWorkUrl, null);
+        }
+
+        Query(String title, String author, String isbn, String language, List<String> titleAliases,
+              List<String> authorAliases, String verifiedFantlabWorkUrl, BookMetadataHints.CoverIdentity identity) {
+            this.identity = identity;
             this.title = clean(title);
             this.author = clean(author);
             this.language = language(language);
@@ -649,12 +716,17 @@ final class BookCovers {
         }
 
         String workKey() {
+            if (identity != null && identity.known()) return digest("verified-cover-v1\n" + identity.key);
+            if (identity != null && identity.collection) {
+                return digest("collection-cover-v2\n" + identity.key
+                        + (identity.editionQuery == null ? "" : "\n" + identity.editionQuery.coverKey()));
+            }
             return titleKey.isEmpty() || authorKeys.isEmpty() ? null
                     : digest("book\n" + language + "\n" + titleKey + "\n" + String.join("\n", authorKeys));
         }
 
         String lookupKey(String key) {
-            if (!originalIsbn.isEmpty() || (fantlabWork == 0 && titles.size() <= 1 && authors.size() <= 1)) return key;
+            if ((identity != null && identity.known()) || !originalIsbn.isEmpty() || (fantlabWork == 0 && titles.size() <= 1 && authors.size() <= 1)) return key;
             return digest(key + "\n" + fantlabWork + "\n" + String.join("\n", titles) + "\n" + String.join("\n", authors));
         }
 
@@ -763,7 +835,7 @@ final class BookCovers {
                 .toLowerCase(Locale.ROOT).replace('ё', 'е')).replaceAll(" ").trim();
     }
 
-    private static String isbn(String value) {
+    static String isbn(String value) {
         if (value == null || value.length() > 48) return "";
         String digits = ISBN_SEPARATORS.matcher(value).replaceAll("").toUpperCase(Locale.ROOT);
         if (digits.matches("[0-9]{9}[0-9X]")) {

@@ -19,8 +19,10 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
+import ru.knigotor.core.Fb2Converter;
 import ru.knigotor.core.Inpx;
 import ru.knigotor.core.SparseZip;
 
@@ -76,6 +78,28 @@ public class OfflineCatalogPipelineTest {
                 }, file.length(), found.file, extracted);
             }
             assertArrayEquals(book, extracted.toByteArray());
+
+            File selectedFb2 = temporary.newFile("selected.fb2");
+            java.nio.file.Files.write(selectedFb2.toPath(), extracted.toByteArray());
+            ByteArrayOutputStream plain = new ByteArrayOutputStream();
+            Fb2Converter.toText(selectedFb2, plain, found.title);
+            String text = new String(plain.toByteArray(), StandardCharsets.UTF_8);
+            assertTrue(text.startsWith(title));
+            assertTrue(text.contains("Библиотекарь привёз на Луну запасной переплёт."));
+
+            File epub = temporary.newFile("selected.epub");
+            try (FileOutputStream output = new FileOutputStream(epub)) {
+                Fb2Converter.toEpub(selectedFb2, output, found.title);
+            }
+            try (ZipFile output = new ZipFile(epub)) {
+                ZipEntry first = output.entries().nextElement();
+                assertEquals("mimetype", first.getName());
+                assertEquals(ZipEntry.STORED, first.getMethod());
+                assertTrue(output.getEntry("META-INF/container.xml") != null);
+                try (java.io.InputStream input = output.getInputStream(output.getEntry("EPUB/package.opf"))) {
+                    assertTrue(new String(input.readAllBytes(), StandardCharsets.UTF_8).contains(title));
+                }
+            }
         }
     }
 

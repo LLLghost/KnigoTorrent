@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_edition_group_standalone">Отдельные издания</string>
+    <string name="book_edition_group_unverified">Непроверенные файлы</string>
+</resources>

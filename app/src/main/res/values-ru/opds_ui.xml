@@ -8,7 +8,7 @@
     <string name="opds_canceled">Операция отменена.</string>
     <string name="opds_catalog">OPDS-каталог</string>
     <string name="opds_checking_settings">Проверяю настройки каталога…</string>
-    <string name="opds_choose_save_folder">Выбери папку для сохранения.</string>
+    <string name="opds_choose_save_folder">Выбери, куда сохранить файл.</string>
     <string name="opds_close">Закрыть</string>
     <string name="opds_converting">Конвертирую в %1$s…</string>
     <string name="opds_download">Скачать %1$s</string>

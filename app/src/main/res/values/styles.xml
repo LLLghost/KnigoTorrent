@@ -1,5 +1,5 @@
-<resources>
-    <string name="app_name">Booktor</string>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Booktor</string>
 
     <color name="light_background">#F5F6ED</color>
     <color name="light_card">#E7EDDF</color>
@@ -38,11 +38,11 @@
         <item name="android:windowBackground">@color/light_background</item>
         <item name="android:statusBarColor">@color/light_background</item>
         <item name="android:navigationBarColor">@color/light_background</item>
-        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
+        <item name="android:navigationBarDividerColor" tools:targetApi="27">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
         <item name="android:alertDialogTheme">@style/AppAlertLight</item>
     </style>
 
@@ -55,11 +55,11 @@
         <item name="android:windowBackground">@color/dark_background</item>
         <item name="android:statusBarColor">@color/dark_background</item>
         <item name="android:navigationBarColor">@color/dark_background</item>
-        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
+        <item name="android:navigationBarDividerColor" tools:targetApi="27">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
         <item name="android:alertDialogTheme">@style/AppAlertDark</item>
     </style>
 
@@ -68,7 +68,7 @@
         <item name="android:colorControlHighlight">@color/light_ripple</item>
         <item name="android:colorBackground">@color/light_card</item>
         <item name="android:colorBackgroundFloating">@color/light_card</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
 
     <style name="AppAlertDark" parent="android:style/Theme.Material.Dialog.Alert">
@@ -76,7 +76,7 @@
         <item name="android:colorControlHighlight">@color/dark_ripple</item>
         <item name="android:colorBackground">@color/dark_card</item>
         <item name="android:colorBackgroundFloating">@color/dark_card</item>
-        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
 
     <style name="AppThemeLightLilac" parent="@style/AppThemeLight">

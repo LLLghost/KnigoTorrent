@@ -31,6 +31,10 @@ final class BookMetadataHints {
         this.fantlabUrl = fantlabUrl;
     }
 
+    static BookMetadataHints noHints() {
+        return NONE;
+    }
+
     static BookMetadataHints forBook(Inpx.Book book, String isbn) {
         List<String> titles = SeriesOrder.onlineTitleAliases(book, isbn);
         if (!titles.isEmpty()) {
@@ -50,6 +54,59 @@ final class BookMetadataHints {
         }
         return identity.title.equals(book.title) ? NONE
                 : new BookMetadataHints(Collections.singletonList(identity.title), Collections.emptyList(), "");
+    }
+
+    static BookMetadataHints forSeriesGroup(SeriesOrder.Group group, String isbn) {
+        Inpx.Book book = group.primary;
+        BookMetadataHints hints = forBook(book, isbn);
+        if (!hints.fantlabUrl.isEmpty() || group.kind != SeriesOrder.Kind.BOOK || group.ambiguousEdition) return hints;
+
+        // The series resolver can confirm a standalone work from another local edition or
+        // a saved book number even when the visible row does not carry its ISBN.
+        String work = SeriesOrder.previewFantlabWorkUrl(book);
+        return work.isEmpty() ? hints : new BookMetadataHints(SeriesOrder.previewTitleAliases(book),
+                SeriesOrder.authorAliases(book), work);
+    }
+
+    static final class CoverIdentity {
+        final String key;
+        final String publisherIsbn;
+        final int fantlabEdition;
+        final boolean collection;
+        final EditionMetadata.Query editionQuery;
+
+        CoverIdentity(String key, String publisherIsbn, int fantlabEdition, boolean collection) {
+            this(key, publisherIsbn, fantlabEdition, collection, null);
+        }
+
+        CoverIdentity(String key, String publisherIsbn, int fantlabEdition, boolean collection,
+                      EditionMetadata.Query editionQuery) {
+            this.key = key;
+            this.publisherIsbn = publisherIsbn;
+            this.fantlabEdition = fantlabEdition;
+            this.collection = collection;
+            this.editionQuery = editionQuery;
+        }
+
+        boolean known() {
+            return fantlabEdition > 0 || !publisherIsbn.isEmpty();
+        }
+    }
+
+    static CoverIdentity cover(Inpx.Book book, String isbn, SeriesOrder.CollectionEdition knownCollection) {
+        SeriesOrder.CollectionEdition collection = knownCollection != null ? knownCollection
+                : SeriesOrder.confirmedCollection(book, isbn);
+        if (collection != null) {
+            CollectionMetadata metadata = CollectionMetadata.forEdition(collection);
+            return new CoverIdentity("collection:" + collection.key, "", metadata == null ? 0 : metadata.fantlabId,
+                    true, new EditionMetadata.Query(book, isbn));
+        }
+        if (WorkIdentity.of("", book).collection) {
+            EditionMetadata.Query query = new EditionMetadata.Query(book, isbn);
+            return new CoverIdentity("generic-collection:" + query.coverKey(), "", 0, true, query);
+        }
+        String original = SeriesOrder.standaloneCoverIsbn(book, isbn);
+        return new CoverIdentity(original.isEmpty() ? "" : "standalone:" + original, original, 0, false);
     }
 
     private static BookMetadataHints tolkien(int id, String... titles) {

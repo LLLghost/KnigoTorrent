@@ -14,16 +14,23 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.cert.Certificate;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 import java.util.zip.GZIPOutputStream;
 
 import javax.net.ssl.HttpsURLConnection;
+
+import ru.knigotor.core.Inpx;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -66,6 +73,84 @@ public final class RatingsPackDownloadTest {
         }
     }
 
+    @Test public void cancelMatchingDoesNotReportSuccessAndRetryDoesNotRedownloadPack()
+            throws Exception {
+        android.content.Context context = RuntimeEnvironment.getApplication();
+        String key = "1111111111111111111111111111111111111111";
+        CatalogDb catalog = fixtureCatalog(context, key);
+        byte[] data = pack("2026-12-08");
+        String hash = sha(data);
+        AtomicInteger assets = new AtomicInteger();
+        AtomicBoolean allowed = new AtomicBoolean(true);
+        try {
+            invoke(context, "2026-12-08", hash, data, assets, allowed::get, n -> allowed.set(false));
+            fail("Canceled matching must not appear to have checked the ratings pack");
+        } catch (InterruptedIOException expected) {
+            assertEquals("", catalog.offlineRatingState(key).snapshot);
+            assertEquals("2026-12-08", OpenLibraryRatings.get(context).current().date);
+            assertEquals(1, assets.get());
+        }
+
+        RatingsPackDownload.Result retry = invoke(context, "2026-12-08", hash, data, assets);
+        assertFalse(retry.downloaded);
+        assertEquals(retry.snapshot.token, catalog.offlineRatingState(key).snapshot);
+        assertEquals(1, assets.get());
+    }
+
+    @Test public void catalogReplacementDuringMatchingLeavesCheckIncomplete() throws Exception {
+        android.content.Context context = RuntimeEnvironment.getApplication();
+        String key = "2222222222222222222222222222222222222222";
+        CatalogDb catalog = fixtureCatalog(context, key);
+        String healthyKey = "3333333333333333333333333333333333333333";
+        SourceRegistry.get(context).addLegacy(healthyKey, "Healthy fixture catalog");
+        CatalogDb healthy = CatalogStores.open(context, healthyKey);
+        healthy.replaceDirect(healthyKey, Collections.singletonList(fixtureBook()));
+        byte[] data = pack("2026-12-10");
+        String hash = sha(data);
+        AtomicInteger assets = new AtomicInteger();
+        AtomicBoolean replaced = new AtomicBoolean(false);
+        long originalRevision = catalog.offlineRatingState(key).revision;
+        try {
+            invoke(context, "2026-12-10", hash, data, assets, () -> true, n -> {
+                if (replaced.getAndSet(true)) return;
+                try {
+                    catalog.replaceDirect(key, Collections.singletonList(fixtureBook()));
+                    assertTrue(catalog.offlineRatingState(key).revision > originalRevision);
+                } catch (IOException impossible) {
+                    throw new AssertionError(impossible);
+                }
+            });
+            fail("Changing a catalog revision must leave the ratings check incomplete");
+        } catch (InterruptedIOException unexpected) {
+            fail("The catalog changed without canceling the worker");
+        } catch (IOException expected) {
+            assertTrue(replaced.get());
+            assertEquals("", catalog.offlineRatingState(key).snapshot);
+            assertEquals(OpenLibraryRatings.get(context).current().token, healthy.offlineRatingState(healthyKey).snapshot);
+            assertNotNull(healthy.rating(healthyKey, fixtureBook()).score);
+            assertEquals(1, assets.get());
+        }
+
+        RatingsPackDownload.Result retry = invoke(context, "2026-12-10", hash, data, assets);
+        assertFalse(retry.downloaded);
+        assertEquals(retry.snapshot.token, catalog.offlineRatingState(key).snapshot);
+        assertEquals(1, assets.get());
+    }
+
+    private static CatalogDb fixtureCatalog(android.content.Context context, String key) throws IOException {
+        SourceRegistry registry = SourceRegistry.get(context);
+        for (SourceRegistry.Source old : registry.all()) registry.disconnect(old.id);
+        registry.addLegacy(key, "Fixture catalog");
+        CatalogDb catalog = CatalogStores.open(context, key);
+        catalog.replaceDirect(key, Collections.singletonList(fixtureBook()));
+        return catalog;
+    }
+
+    private static Inpx.Book fixtureBook() {
+        return new Inpx.Book("Fixture", "Example Author", "", "", "en", "books.zip", "fixture.fb2",
+                13);
+    }
+
     @Test public void restrictsRedirectsAndSchedulesOnlyUnmeteredWifi() throws Exception {
         assertFalse(RatingsPackDownload.permitted(new URI("http://release-assets.githubusercontent.com/asset")));
         assertFalse(RatingsPackDownload.permitted(new URI("https://release-assets.githubusercontent.com.example.org/asset")));
@@ -81,6 +166,12 @@ public final class RatingsPackDownloadTest {
 
     private static RatingsPackDownload.Result invoke(android.content.Context context, String date, String hash,
                                                      byte[] pack, AtomicInteger assets) throws IOException {
+        return invoke(context, date, hash, pack, assets, () -> true, n -> {});
+    }
+
+    private static RatingsPackDownload.Result invoke(android.content.Context context, String date, String hash,
+                                                     byte[] pack, AtomicInteger assets, BooleanSupplier allowed,
+                                                     LongConsumer matching) throws IOException {
         byte[] manifest = ("{\"version\":1,\"snapshot\":\"" + date
                 + "\",\"asset\":\"open-library-ratings-" + date + ".jsonl.gz\",\"bytes\":"
                 + pack.length + ",\"sha256\":\"" + hash + "\"}").getBytes(StandardCharsets.UTF_8);
@@ -91,7 +182,7 @@ public final class RatingsPackDownloadTest {
             }
             assets.incrementAndGet();
             return new Reply(url, 200, null, pack);
-        }, () -> true, n -> {}, n -> {});
+        }, allowed, n -> {}, n -> {}, () -> {}, matching);
     }
 
     private static byte[] pack(String date) throws IOException {

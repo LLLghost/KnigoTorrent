@@ -119,6 +119,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService details = Executors.newFixedThreadPool(2);
     private final ExecutorService annotations = Executors.newFixedThreadPool(2);
     private final ExecutorService ratingRequests = Executors.newFixedThreadPool(2);
+    private final ExecutorService ratingStatusRequests = Executors.newSingleThreadExecutor();
     private final ExecutorService offlineRatingRequests = Executors.newSingleThreadExecutor();
     private final ExecutorService onlineDiscoveryRequests = Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicInteger offlineRatingGeneration =
@@ -136,6 +137,7 @@ public final class MainActivity extends Activity {
     private AutomaticIndex automaticIndex;
     private TorrentLibrary library;
     private String nextPartSource;
+    private String pendingIndexSource;
     private BookDetailsStore bookDetails;
     private List<IndexedSource> indexedSources = Collections.emptyList();
     private String scopeId;
@@ -264,6 +266,7 @@ public final class MainActivity extends Activity {
             if (savedExclusions != null) excludedGenres = new LinkedHashSet<>(savedExclusions);
             sortOrder = state.getInt("navSortOrder", sortOrder);
             nextPartSource = state.getString("nextPartSource");
+            pendingIndexSource = state.getString("pendingIndexSource");
             scopeId = state.getString("scopeId");
             String path = state.getString("pendingFile");
             String format = state.getString("pendingFormat");
@@ -492,6 +495,7 @@ public final class MainActivity extends Activity {
         state.putStringArrayList("navExcludedGenres", new ArrayList<>(excludedGenres));
         state.putInt("navSortOrder", sortOrder);
         state.putString("nextPartSource", nextPartSource);
+        state.putString("pendingIndexSource", pendingIndexSource);
         state.putString("scopeId", scopeId);
         if (pendingFile != null && pendingFormat != null) {
             state.putString("pendingFile", pendingFile.getAbsolutePath());
@@ -521,6 +525,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        ++cardRequest;
         if (auxiliaryPage != 0) {
             closeAuxiliary();
         } else if (tab == TAB_CATALOG && (!catalogParents.isEmpty() || !authorFilter.isEmpty())) {
@@ -557,6 +562,7 @@ public final class MainActivity extends Activity {
         details.shutdownNow();
         annotations.shutdownNow();
         ratingRequests.shutdownNow();
+        ratingStatusRequests.shutdownNow();
         offlineRatingRequests.shutdownNow();
         onlineDiscoveryRequests.shutdownNow();
         super.onDestroy();
@@ -828,6 +834,7 @@ public final class MainActivity extends Activity {
             target.setSelected(selected);
             target.setOnClickListener(view -> {
                 if (destination == tab) return;
+                ++cardRequest;
                 dismissKeyboard();
                 catalogParents.removeIf(parent -> parent.getInt("tab") != TAB_CATALOG);
                 restoreDiscoveryScroll = -1;
@@ -1163,6 +1170,7 @@ public final class MainActivity extends Activity {
 
     private void showSettings() {
         if (running != null) return;
+        ++cardRequest;
         dismissKeyboard();
         auxiliaryPage = PAGE_SETTINGS;
         updateTab();
@@ -1170,6 +1178,7 @@ public final class MainActivity extends Activity {
 
     private void showSources() {
         if (running != null) return;
+        ++cardRequest;
         dismissKeyboard();
         if (auxiliaryPage != PAGE_SOURCES) sourcesBack = auxiliaryPage;
         auxiliaryPage = PAGE_SOURCES;
@@ -1358,49 +1367,52 @@ public final class MainActivity extends Activity {
     }
 
     private void showOfflineRatingSetting() {
-        OpenLibraryRatings.Snapshot installed = OpenLibraryRatings.get(this).current();
-        String state = installed == null ? text(R.string.ol_no_pack)
-                : text(R.string.ol_installed, installed.date, number(installed.works));
         LinearLayout options = vertical();
         options.setPadding(dp(22), dp(10), dp(22), dp(6));
         options.addView(label(text(R.string.ol_download_description), 14, appearance.ink, false));
-        addTop(options, label(state, 13, appearance.muted, false), 10);
+        TextView packState = label(text(R.string.ol_reading_status), 13, appearance.muted, false);
+        addTop(options, packState, 10);
+        int manualStatus = RatingsPackJobService.manualStatus(this);
+        if (manualStatus != 0) {
+            addTop(options, label(text(manualStatus), 13, appearance.muted, false), 6);
+        }
         Switch auto = new Switch(this);
         auto.setText(R.string.ol_auto_wifi);
         auto.setMinHeight(dp(54));
         auto.setChecked(RatingsPackJobService.enabled(this));
         auto.setOnCheckedChangeListener((button, enabled) -> RatingsPackJobService.setEnabled(this, enabled));
         addTop(options, auto, 10);
-        new AlertDialog.Builder(this).setTitle(R.string.ol_settings)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.ol_settings)
                 .setView(options)
                 .setNegativeButton(text(R.string.main_close), null)
-                .setNeutralButton(R.string.ol_import, (dialog, which) -> pick(PICK_RATING_PACK))
-                .setPositiveButton(R.string.ol_download, (dialog, which) -> downloadRatingPack())
+                .setNeutralButton(R.string.ol_import, (close, which) -> pick(PICK_RATING_PACK))
+                .setPositiveButton(R.string.ol_download, (close, which) -> downloadRatingPack())
                 .show();
+        // Keep this short local read off both the main thread and the network rating queue.
+        ratingStatusRequests.execute(() -> {
+            try {
+                OpenLibraryRatings.Snapshot state = OpenLibraryRatings.get(this).current();
+                post(() -> {
+                    if (!dialog.isShowing()) return;
+                    packState.setText(state == null ? text(R.string.ol_no_pack)
+                            : text(R.string.ol_installed, state.date, number(state.works)));
+                });
+            } catch (RuntimeException unavailable) {
+                post(() -> {
+                    if (dialog.isShowing()) packState.setText(text(R.string.ol_status_unavailable));
+                });
+            }
+        });
     }
 
     private void downloadRatingPack() {
         if (running != null) return;
-        if (auxiliaryPage != 0) closeAuxiliary();
-        run(text(R.string.ol_checking_update), task -> {
-            try {
-                RatingsPackDownload.Result result = RatingsPackDownload.update(this, java.net.URL::openConnection,
-                        () -> !task.cancelled, bytes -> task.transfer(text(R.string.ol_downloading_pack,
-                                java.text.NumberFormat.getNumberInstance(UiLanguage.locale())
-                                        .format(bytes / (1024.0 * 1024.0)))),
-                        count -> task.transfer(text(R.string.ol_import_progress, number(count))));
-                RatingsPackJobService.markChecked(this);
-                task.success(result.downloaded
-                        ? text(R.string.ol_done, result.snapshot.date, number(result.matched))
-                        : text(R.string.ol_pack_up_to_date, result.snapshot.date), this::scheduleOfflineRatings);
-            } catch (IOException unavailable) {
-                if (task.cancelled || Thread.currentThread().isInterrupted()) {
-                    throw new java.io.InterruptedIOException();
-                }
-                throw new IOException(text(R.string.ol_download_failed));
-            }
-        });
-        if (running != null) running.importingRatings = true;
+        if (!RatingsPackJobService.requestNow(this)) {
+            showStatus(text(R.string.ol_schedule_failed), true, null);
+            return;
+        }
+        IndexingService.requestNotifications(this);
+        showStatus(text(R.string.ol_manual_queued), false, null);
     }
 
     private void importRatingPack(Uri uri) {
@@ -1422,10 +1434,13 @@ public final class MainActivity extends Activity {
                             () -> !task.cancelled, count ->
                                     task.transfer(text(R.string.ol_matching, number(count))));
                     matched += projection.matched;
+                    if (task.cancelled || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    if (!projection.completed) throw new IOException(text(R.string.qa_rating_match_incomplete));
                 }
             } finally {
                 refreshRatingList();
             }
+            if (task.cancelled || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
             task.success(text(R.string.ol_done, installed.date, number(matched)), this::scheduleOfflineRatings);
         });
         if (running != null) running.importingRatings = true;
@@ -1544,7 +1559,7 @@ public final class MainActivity extends Activity {
         }
         if (!target.parts.isEmpty()) {
             actions.add(text(R.string.main_import_inpx_from_this_device));
-            callbacks.add(() -> openTorrentLibrary(target, () -> pick(PICK_INDEX)));
+            callbacks.add(() -> pickLocalIndex(target.id));
             actions.add(text(R.string.main_choose_an_index_from_the_torrent));
             callbacks.add(() -> openTorrentLibrary(target, () -> chooseLibraryIndex(library)));
         }
@@ -1956,6 +1971,7 @@ public final class MainActivity extends Activity {
         searchPages = null;
         books.clear();
         bookHits.clear();
+        adapter.resetCoverBudget();
         adapter.notifyDataSetChanged();
         showResults();
         if (delay) main.postDelayed(searchDebounce, 220);
@@ -2062,6 +2078,12 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void pickLocalIndex(String sourceId) {
+        if (running != null) return;
+        pendingIndexSource = sourceId;
+        pick(PICK_INDEX);
+    }
+
     private void pick(int action) {
         if (running != null) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2070,6 +2092,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(intent, action);
         } catch (ActivityNotFoundException error) {
+            if (action == PICK_INDEX) pendingIndexSource = null;
             showStatus(text(R.string.main_android_could_not_find_an_app_to_pick_files), true, null);
         }
     }
@@ -2079,6 +2102,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) {
             if (request == SAVE_DOCUMENT) discardPending();
+            if (request == PICK_INDEX) pendingIndexSource = null;
             return;
         }
         Uri uri = data.getData();
@@ -2089,7 +2113,11 @@ public final class MainActivity extends Activity {
                 nextPartSource = null;
                 if (destination != null) importBundle(uri, destination);
                 break;
-            case PICK_INDEX: importIndex(uri); break;
+            case PICK_INDEX:
+                String indexSource = pendingIndexSource;
+                pendingIndexSource = null;
+                importIndex(uri, indexSource);
+                break;
             case PICK_FB2: chooseLocalFormat(uri); break;
             case PICK_RATING_PACK: importRatingPack(uri); break;
             case SAVE_DOCUMENT: savePending(uri, data.getFlags()); break;
@@ -2149,7 +2177,7 @@ public final class MainActivity extends Activity {
                 List<TorrentLibrary.Member> options = opened.indices(part ->
                         ranges(task, part.file, part.meta, staging, text(R.string.main_disk_image_contents), true), true);
                 if (options.isEmpty()) {
-                    task.success(text(R.string.main_there_is_no_inpx_file_in_this_torrent_you), () -> pick(PICK_INDEX));
+                    task.success(text(R.string.main_there_is_no_inpx_file_in_this_torrent_you), () -> pickLocalIndex(opened.source.id));
                     return;
                 }
                 String[] names = new String[options.size()];
@@ -2167,14 +2195,17 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void importIndex(Uri input) {
-        TorrentLibrary opened = library;
-        if (opened == null) return;
+    private void importIndex(Uri input, String sourceId) {
+        SourceRegistry.Source source = sourceRegistry.find(sourceId);
+        if (source == null || source.parts.isEmpty()) {
+            showStatus(text(R.string.main_source_removed), true, null);
+            return;
+        }
         runIndexIntake(text(R.string.main_reading_the_inpx_catalog), task -> {
             File staging = File.createTempFile("index-", ".inpx", getCacheDir());
             try {
                 copyDocument(input, staging, MAX_INDEX_BYTES);
-                automaticIndex.enqueueLocalIndex(opened.source, staging);
+                automaticIndex.enqueueLocalIndex(source, staging);
                 task.success(text(R.string.main_index_queued), null);
             } finally {
                 staging.delete();
@@ -2191,12 +2222,22 @@ public final class MainActivity extends Activity {
         dismissKeyboard();
         if (bookCard != null) bookCard.close();
         int request = ++cardRequest;
+        String requestedQuery = query;
         List<CatalogSearch.Source> connected = allSearchSources();
         details.execute(() -> {
             if (request != cardRequest) return;
             try {
-                List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, hit, bookDetails::isbn);
-                String hitLanguage = BookLanguages.key(hit.book.language);
+                CatalogSearch.Hit selected = seriesStart(connected, hit);
+                if (selected == null) {
+                    post(() -> {
+                        if (request == cardRequest && running == null && requestedQuery.equals(query)) {
+                            showStatus(text(R.string.qa_series_no_files), false, null);
+                        }
+                    });
+                    return;
+                }
+                List<CatalogSearch.Hit> variants = CatalogSearch.variants(connected, selected, bookDetails::isbn);
+                String hitLanguage = BookLanguages.key(selected.book.language);
                 List<CatalogSearch.Hit> sameLanguage = new ArrayList<>();
                 List<CatalogSearch.Hit> fb2 = new ArrayList<>();
                 for (CatalogSearch.Hit candidate : variants) {
@@ -2205,33 +2246,140 @@ public final class MainActivity extends Activity {
                     if (BookMedia.convertible(candidate.book)) fb2.add(candidate);
                 }
                 CatalogSearch.Hit textAnchor = DownloadOptions.preferred(fb2.isEmpty() ? sameLanguage : fb2, false, null);
-                CatalogSearch.Hit anchor = textAnchor != null ? textAnchor : DownloadOptions.preferred(sameLanguage, true, null);
-                if (anchor == null) anchor = hit;
+                CatalogSearch.Hit audioAnchor = DownloadOptions.preferred(sameLanguage, true, null);
+                CatalogSearch.Hit anchor = BookMedia.audio(selected.book) && audioAnchor != null
+                        ? audioAnchor : textAnchor != null ? textAnchor : audioAnchor;
+                if (anchor == null) anchor = selected;
                 Inpx.Book anchorBook = anchor.book;
                 CatalogSearch.Source seriesSource = anchor.source;
                 String key = anchor.sourceKey;
                 boolean needsMetadata = database(key).needsMetadataBackfill(key);
                 BookCardDialog.WorkChoices options = workChoices(connected, variants, anchorBook, key);
                 post(() -> {
-                    if (request != cardRequest || running != null) return;
+                    if (request != cardRequest || running != null || !requestedQuery.equals(query)) return;
                     bookCard = new BookCardDialog(this, appearance,
                             (book, result) -> requestSeries(key, book, result),
                             (book, progress, result) -> requestAnnotation(seriesSource.sourceId, key, book, progress, result),
                             (book, number, result) -> saveBookNumber(key, book, number, result),
-                            (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor,
+                            (book, fetch, result) -> requestBookRating(seriesSource.sourceId, key, book, fetch, result), this::showAuthor,
                             (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
                             () -> chooseLibraryIndexForSource(seriesSource.sourceId));
                     bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(seriesSource, book, callback));
+                    bookCard.setCoverIsbnLookup((book, callback) -> details.execute(() -> {
+                        String isbn = BookCovers.isbn(bookDetails.isbn(key, book));
+                        post(() -> callback.accept(isbn));
+                    }));
+                    bookCard.setEditionLookup((book, callback) ->
+                            requestEditionEvidence(seriesSource.sourceId, key, book, callback));
                     bookCard.show(anchorBook, options);
                 });
             } catch (RuntimeException error) {
                 post(() -> {
-                    if (request == cardRequest && running == null) {
+                    if (request == cardRequest && running == null && requestedQuery.equals(query)) {
                         showStatus(safeMessage(error, text(R.string.main_could_not_open_this_book_s_source)), true, null);
                     }
                 });
             }
         });
+    }
+
+    private CatalogSearch.Hit seriesStart(List<CatalogSearch.Source> sources, CatalogSearch.Hit hit) {
+        String anchorIsbn = bookDetails.isbn(hit.sourceKey, hit.book);
+        boolean series = SeriesOrder.isSeriesPlaceholder(hit.book, anchorIsbn);
+        boolean ambiguous = !series && SeriesOrder.knownBookNumber(hit.book, anchorIsbn) == 0
+                && SeriesOrder.confirmedCollection(hit.book, anchorIsbn) == null
+                && !SeriesOrder.previewTitleAliases(hit.book).isEmpty();
+        if (!series && !ambiguous) return hit;
+
+        List<String> aliases = series ? SeriesOrder.numberedBookTitles(hit.book) : SeriesOrder.previewTitleAliases(hit.book);
+        List<String> titles = new ArrayList<>();
+        for (String title : aliases) {
+            String key = CatalogDb.normalize(title);
+            if (!key.isEmpty() && !titles.contains(key)) titles.add(key);
+        }
+        boolean known = !aliases.isEmpty();
+        String language = BookLanguages.key(hit.book.language);
+        int media = BookMedia.audio(hit.book) ? 2 : 1;
+        CatalogSearch.Source bestSource = null;
+        Inpx.Book best = null;
+        BigDecimal order = null;
+        int confidence = -1;
+        int targetPosition = SeriesOrder.workPositionHint(hit.book);
+        for (CatalogSearch.Source source : sources) {
+            List<Inpx.Book> matches = new ArrayList<>(source.database.booksInSeries(source.sourceKey, hit.book, 120, 0));
+            for (CatalogDb.RankedRow row : source.database.collectionTitleRows(source.sourceKey, titles, media,
+                    Collections.emptySet())) matches.add(row.book);
+            for (Inpx.Book book : matches) {
+                if (BookMedia.audio(book) != BookMedia.audio(hit.book)) continue;
+                boolean sameLanguage = language.equals(BookLanguages.key(book.language));
+                // Local series labels are not cross-language identifiers; known series titles are.
+                if (!known && !sameLanguage) continue;
+                String isbn = bookDetails.isbn(source.sourceKey, book);
+                if (SeriesOrder.confirmedCollection(book, isbn) != null || WorkIdentity.of(source.sourceKey, book).collection) continue;
+                int verifiedPosition = SeriesOrder.knownBookNumber(book, isbn);
+                BigDecimal position;
+                if (ambiguous) {
+                    if (verifiedPosition != targetPosition || verifiedPosition <= 0) continue;
+                    position = BigDecimal.valueOf(verifiedPosition);
+                } else {
+                    position = SeriesOrder.seriesStartCandidate(hit.book, book, isbn);
+                    if (position == null) continue;
+                }
+                // At the same position a verified standalone file wins before language is considered.
+                // In particular a Russian series label must not force an unverified same-title FB2.
+                int rank = (verifiedPosition > 0 ? 2 : 0) + (sameLanguage ? 1 : 0);
+                if (best == null || position.compareTo(order) < 0
+                        || (position.compareTo(order) == 0 && rank > confidence)) {
+                    bestSource = source;
+                    best = book;
+                    order = position;
+                    confidence = rank;
+                }
+            }
+        }
+        if (best == null) return series ? null : hit;
+        return CatalogSearch.hit(bestSource, best, bestSource.database.rating(bestSource.sourceKey, best));
+    }
+
+    private Runnable requestEditionEvidence(String sourceId, String key, Inpx.Book book,
+                                           BiConsumer<Boolean, String> result) {
+        Task task = new Task(null);
+        task.timeout = () -> {
+            if (task.cancelled || isDestroyed()) return;
+            task.cancel();
+            result.accept(false, text(R.string.series_edition_unconfirmed));
+        };
+        main.postDelayed(task.timeout, 10_000L);
+        annotations.execute(() -> {
+            task.enter();
+            try {
+                if (!task.cancelled && !editionIdentified(key, book) && BookMedia.convertible(book)) {
+                    TorrentLibrary opened = openDownloadSource(sourceId);
+                    Fb2Metadata metadata = readBookMetadata(opened, book, true,
+                            new TorrentRanges.ReadBudget(96L * 1024 * 1024, 7_000, 3_000));
+                    TorrentRanges.checkInterrupted();
+                    bookDetails.saveMetadata(key, book, metadata);
+                }
+                boolean identified = editionIdentified(key, book);
+                post(() -> {
+                    if (!task.cancelled) result.accept(identified,
+                            identified ? null : text(R.string.series_edition_unconfirmed));
+                });
+            } catch (IOException | RuntimeException | LinkageError unavailable) {
+                post(() -> {
+                    if (!task.cancelled) result.accept(false, text(R.string.series_edition_unconfirmed));
+                });
+            } finally {
+                main.removeCallbacks(task.timeout);
+                task.exit();
+            }
+        });
+        return task::cancel;
+    }
+
+    private boolean editionIdentified(String key, Inpx.Book book) {
+        String isbn = bookDetails.isbn(key, book);
+        return SeriesOrder.knownBookNumber(book, isbn) > 0 || SeriesOrder.confirmedCollection(book, isbn) != null;
     }
 
     private void loadSeriesChoices(CatalogSearch.Source seriesSource, Inpx.Book book,
@@ -2300,7 +2448,10 @@ public final class MainActivity extends Activity {
         }
         String title = edition != null ? edition.title : first.workTitle;
         String contents = edition == null ? "" : String.join(" · ", edition.contents);
-        return new BookCardDialog.WorkChoices(title, languages, bookDetails.isbn(key, book), collections, contents);
+        String isbn = bookDetails.isbn(key, book);
+        boolean unverified = edition == null && SeriesOrder.needsEditionEvidence(book)
+                && SeriesOrder.knownBookNumber(book, isbn) <= 0;
+        return new BookCardDialog.WorkChoices(title, languages, isbn, collections, contents, unverified);
     }
 
     private List<BookCardDialog.LanguageChoice> languageChoices(List<CatalogSearch.Hit> variants,
@@ -2419,7 +2570,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private Runnable requestBookRating(String sourceKey, Inpx.Book book, boolean fetch,
+    private Runnable requestBookRating(String sourceId, String sourceKey, Inpx.Book book, boolean fetch,
                                        BiConsumer<CatalogDb.Rating, String> result) {
         if (isDestroyed()) return () -> {};
         Task task = new Task(null);
@@ -2429,7 +2580,24 @@ public final class MainActivity extends Activity {
                 if (task.cancelled) return;
                 CatalogDb catalog = database(sourceKey);
                 CatalogDb.Rating rating = catalog.rating(sourceKey, book);
-                if (!fetch && obsoleteUnmatched(rating)) rating = null;
+                String isbn = bookDetails.isbn(sourceKey, book);
+                // Consult locally available FB2 headers only; don't start a torrent to fetch a rating.
+                if (fetch && BookCovers.isbn(isbn).isEmpty() && WorkIdentity.of("", book).collection
+                        && BookMedia.convertible(book) && bookDetails.annotation(sourceKey, book) == null) {
+                    try {
+                        TorrentLibrary library = openDownloadSource(sourceId);
+                        Fb2Metadata metadata = readBookMetadata(library, book, false,
+                                new TorrentRanges.ReadBudget(0, 850, 850));
+                        bookDetails.saveMetadata(sourceKey, book, metadata);
+                        isbn = metadata.isbn;
+                    } catch (IOException unavailable) {
+                        if (task.cancelled) return;
+                    }
+                }
+                boolean stale = obsoleteUnmatched(rating) || (rating != null && rating.score == null
+                        && ("collection".equals(rating.provider) || "no-collection-match-v1".equals(rating.provider)))
+                        || BookRatings.mismatchedCollectionRating(book, isbn, rating);
+                if (stale) rating = null;
                 if (fetch && shouldFetchRating(sourceKey, book, rating)) {
                     CatalogDb.Rating previous = rating;
                     try {
@@ -2443,6 +2611,7 @@ public final class MainActivity extends Activity {
                         updateVisibleRating(sourceKey, book, previous, rating);
                     } else {
                         rating = catalog.rating(sourceKey, book);
+                        if (BookRatings.mismatchedCollectionRating(book, isbn, rating)) rating = null;
                     }
                 }
                 replyRating(task, result, rating, null);
@@ -2465,9 +2634,9 @@ public final class MainActivity extends Activity {
     private boolean shouldFetchRating(String sourceKey, Inpx.Book book, CatalogDb.Rating rating) {
         if (rating == null) return true;
         if ("edition".equals(rating.provider)) {
-            return BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)) == null;
+            return !"edition".equals(BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)));
         }
-        if (rating.score == null) return !"collection".equals(rating.provider);
+        if (rating.score == null) return true;
         long age = System.currentTimeMillis() - rating.checkedAt;
         return age < 0 || age >= RATING_RECHECK;
     }
@@ -2476,7 +2645,8 @@ public final class MainActivity extends Activity {
         if (rating == null || rating.score != null) return false;
         long age = System.currentTimeMillis() - rating.checkedAt;
         return rating.provider.isEmpty() || CatalogDb.LEGACY_UNMATCHED_RATING.equals(rating.provider)
-                || (CatalogDb.UNMATCHED_RATING.equals(rating.provider)
+                || ((CatalogDb.UNMATCHED_RATING.equals(rating.provider)
+                || BookRatings.NO_COLLECTION_MATCH.equals(rating.provider))
                 && (age < 0 || age >= UNRATED_RECHECK));
     }
 
@@ -2607,7 +2777,14 @@ public final class MainActivity extends Activity {
         String local = bookDetails.annotation(key, book);
         if (local != null && !local.isEmpty()) return local;
         BookDetailsStore.OnlineAnnotation cached = bookDetails.onlineAnnotation(key, book);
-        if (cached != null) return annotationWithSource(cached.text, cached.provider);
+        String cachedIsbn = bookDetails.isbn(key, book);
+        if (cached != null) {
+            boolean collection = "collection".equals(BookRatings.blockedReason(book, cachedIsbn));
+            if (!collection) return annotationWithSource(cached.text, cached.provider);
+            if (cached.provider.startsWith("collection:")) {
+                return annotationWithSource(cached.text, cached.provider.substring("collection:".length()));
+            }
+        }
 
         TorrentLibrary opened = null;
         boolean convertible = BookMedia.convertible(book);
@@ -2628,7 +2805,22 @@ public final class MainActivity extends Activity {
 
         IOException serviceError = null;
         String isbn = bookDetails.isbn(key, book);
-        if (BookRatings.blockedReason(book, isbn) == null) {
+        String blocked = BookRatings.blockedReason(book, isbn);
+        CollectionMetadata collection = CollectionMetadata.forEdition(SeriesOrder.confirmedCollection(book, isbn));
+        if ("collection".equals(blocked)) {
+            task.update(text(R.string.book_desc_searching));
+            try {
+                BookAnnotationProvider.Result found = BookAnnotationProvider.lookupCollection(book, isbn, collection);
+                TorrentRanges.checkInterrupted();
+                if (found != null) {
+                    bookDetails.saveOnlineAnnotation(key, book, found.text, "collection:" + found.source);
+                    return annotationWithSource(found.text, found.source);
+                }
+            } catch (IOException unavailable) {
+                TorrentRanges.checkInterrupted();
+                serviceError = unavailable;
+            }
+        } else if (blocked == null) {
             task.update(text(R.string.book_desc_searching));
             BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
             String address = hints.fantlabUrl;
@@ -2647,6 +2839,26 @@ public final class MainActivity extends Activity {
             } catch (IOException unavailable) {
                 TorrentRanges.checkInterrupted();
                 serviceError = unavailable;
+            }
+        } else if ("edition".equals(blocked)) {
+            List<String> previewTitles = SeriesOrder.previewTitleAliases(book);
+            String previewUrl = SeriesOrder.previewFantlabWorkUrl(book);
+            if (!previewTitles.isEmpty() && !previewUrl.isEmpty()) {
+                task.update(text(R.string.book_desc_searching));
+                try {
+                    BookAnnotationProvider.Result preview = BookAnnotationProvider.lookupWorkPreview(
+                            book, previewTitles, SeriesOrder.authorAliases(book), previewUrl);
+                    TorrentRanges.checkInterrupted();
+                    if (preview != null) {
+                        String source = preview.url.startsWith("https://fantlab.ru/")
+                                ? text(R.string.annotation_preview_fantlab) : preview.source;
+                        return text(R.string.annotation_work_preview) + "\n\n"
+                                + annotationWithSource(preview.text, source);
+                    }
+                } catch (IOException unavailable) {
+                    TorrentRanges.checkInterrupted();
+                    // Work-level metadata is optional: the bounded file lookup below can still help.
+                }
             }
         }
         if (convertible && local == null) {
@@ -3082,6 +3294,7 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @android.annotation.TargetApi(29)
     private Uri saveToDownloads(String name, String mime, String folder, FileWriter writer) throws IOException {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -3165,7 +3378,7 @@ public final class MainActivity extends Activity {
         try {
             getContentResolver().takePersistableUriPermission(target, flags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
             persistent = (flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0;
-        } catch (SecurityException ignored) {
+        } catch (SecurityException | IllegalArgumentException ignored) {
             persistent = false;
         }
         boolean shelf = persistent;
@@ -3195,8 +3408,9 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            if (shelf) recordFile(target, name, mime, cover);
-            task.success(text(R.string.main_saved) + name, () -> showBook(target, mime));
+            String savedName = SavedDocuments.displayName(getContentResolver(), target, name);
+            if (shelf) recordFile(target, savedName, mime, cover);
+            task.success(text(R.string.main_saved) + savedName, () -> showBook(target, mime));
         });
     }
 
@@ -3631,6 +3845,12 @@ public final class MainActivity extends Activity {
     }
 
     private final class BookAdapter extends BaseAdapter {
+        private BookCovers.Discovery searchCovers;
+
+        void resetCoverBudget() {
+            searchCovers = BookCovers.get(MainActivity.this).discovery();
+        }
+
         @Override public int getCount() { return books.size(); }
         @Override public Inpx.Book getItem(int position) { return books.get(position); }
         @Override public long getItemId(int position) { return position; }
@@ -3679,14 +3899,24 @@ public final class MainActivity extends Activity {
             rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             rowViews.cover.setColorFilter(appearance.muted);
             rowViews.cover.setPadding(dp(9), dp(9), dp(9), dp(9));
-            rowViews.request = BookCovers.get(MainActivity.this).load(coverTitle, book.author,
-                    null, book.language, false, bitmap -> {
+            String isbn = hit == null ? "" : hit.coverIsbn;
+            BookMetadataHints.CoverIdentity identity = BookMetadataHints.cover(book, isbn, hit == null ? null : hit.collection);
+            BookCovers.Callback applyCover = bitmap -> {
                         if (rowViews.shown != book || bitmap == null) return;
                         rowViews.cover.setColorFilter(null);
                         rowViews.cover.setPadding(0, 0, 0, 0);
                         rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                         rowViews.cover.setImageBitmap(bitmap);
-                    });
+            };
+            BookCovers covers = BookCovers.get(MainActivity.this);
+            if (!identity.known() && !query.trim().isEmpty()) {
+                if (searchCovers == null) resetCoverBudget();
+                rowViews.request = searchCovers.loadEdition(coverTitle, book.author, isbn, book.language,
+                        identity, applyCover);
+            } else {
+                rowViews.request = covers.load(coverTitle, book.author, isbn, book.language,
+                        BookMetadataHints.noHints(), identity, identity.known(), applyCover);
+            }
             String authorSeries = BookMedia.audio(book) ? text(R.string.main_audio) : "";
             if (!book.author.isEmpty()) {
                 if (!authorSeries.isEmpty()) authorSeries += " · ";

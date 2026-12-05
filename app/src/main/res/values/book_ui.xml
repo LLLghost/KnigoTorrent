@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="book_a11y_collection_options">View options for collection %1$s. %2$s</string>
+    <string name="book_a11y_download_format">Download %1$s</string>
+    <string name="book_a11y_download_format_size">Download %1$s, %2$s</string>
+    <string name="book_a11y_file_languages">File languages: %1$s. Choose language.</string>
+    <string name="book_change_download_edition">Change edition</string>
+    <string name="book_direct_file_languages">File language</string>
+    <string name="book_download_file_anyway">Download file anyway</string>
+    <string name="book_file_edition_unknown">The catalog entry doesn’t confirm whether this file contains just this work or an entire collection.</string>
+    <string name="book_formats_in_collection">See collection options</string>
+    <string name="book_languages_in_collection">See collections below</string>
+    <string name="book_only_collections_available">Available in collections only</string>
+    <string name="book_open_saved_file">Open saved file</string>
+    <string name="book_unverified_edition_option">%1$s · edition unverified</string>
+    <string name="book_unverified_edition_title">Edition unverified</string>
+    <string name="book_view_file_options">File options</string>
     <string name="book_a11y_download_change_edition">Download language: %1$s. Change edition.</string>
     <string name="book_a11y_download_change_language">Download language: %1$s. Change language.</string>
     <string name="book_already_on_shelf">File is already on your shelf</string>

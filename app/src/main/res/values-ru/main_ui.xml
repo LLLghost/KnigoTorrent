@@ -63,7 +63,7 @@
     <string name="main_paste_link">Вставить ссылку</string>
     <string name="main_opds_catalog">Каталог OPDS</string>
     <string name="main_enter_address">Указать адрес</string>
-    <string name="main_load_on_discover_and_in_book_details">Загружать в подборках и карточках</string>
+    <string name="main_load_on_discover_and_in_book_details">Загружать в поиске, подборках, карточках и сериях</string>
     <string name="main_use_cached_covers">Использовать сохранённые</string>
     <string name="main_update_in_the_background">Обновлять в фоне</string>
     <string name="main_network">Сеть</string>
