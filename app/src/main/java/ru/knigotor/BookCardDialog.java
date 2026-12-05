@@ -180,7 +180,8 @@ final class BookCardDialog {
 
     interface SeriesCoverLookup {
         BookCovers.Request load(String title, String author, String isbn, String language,
-                                BookMetadataHints hints, boolean allowNetwork, BookCovers.Callback callback);
+                                BookMetadataHints hints, BookMetadataHints.CoverIdentity identity,
+                                boolean allowNetwork, BookCovers.Callback callback);
     }
 
     private interface Route {}
@@ -270,9 +271,8 @@ final class BookCardDialog {
                    boolean needsMetadata, Runnable refreshMetadata) {
         this(activity, appearance, seriesLookup, annotationLookup, numberEditor, ratingLookup, openAuthor,
                 download, needsMetadata, refreshMetadata,
-                (title, author, isbn, language, hints, online, callback) -> BookCovers.get(activity)
-                        .load(title, author, isbn, language, hints.titles, hints.authors,
-                                hints.fantlabUrl, online, callback));
+                (title, author, isbn, language, hints, identity, online, callback) -> BookCovers.get(activity)
+                        .load(title, author, isbn, language, hints, identity, online, callback));
     }
 
     BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
@@ -849,8 +849,9 @@ final class BookCardDialog {
             cover.setImageDrawable(null);
             int request = ++coverGeneration;
             BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
-            coverRequest = BookCovers.get(activity).load(title, book.author, isbn, book.language,
-                    hints.titles, hints.authors, hints.fantlabUrl, true, bitmap -> {
+            BookMetadataHints.CoverIdentity identity = BookMetadataHints.cover(book, isbn, null);
+            coverRequest = seriesCoverLookup.load(title, book.author, isbn, book.language,
+                    hints, identity, true, bitmap -> {
                         if (active == this && request == coverGeneration && bitmap != null) cover.setImageBitmap(bitmap);
                     });
         }
@@ -1275,8 +1276,8 @@ final class BookCardDialog {
             }
             ratingScore.setTextColor(value != null && value.score != null ? appearance.rating : appearance.accent);
             if (value != null && value.score != null) {
-                boolean openLibrary = isOpenLibrary(value);
-                ratingScore.setText("★ " + ratingScore(value, openLibrary) + " ↗");
+                boolean fivePointScale = fivePointScale(value);
+                ratingScore.setText("★ " + ratingScore(value, fivePointScale) + " ↗");
                 ratingSource.setText(provider(value) + " · " + voteCount(value.votes));
                 ratingSource.setVisibility(View.VISIBLE);
                 ratingButton.setContentDescription(ratingLabel(value));
@@ -1297,7 +1298,8 @@ final class BookCardDialog {
                                 ? text(R.string.series_edition_explanation) : bookRoute.editionFailure;
                         retry = false;
                     }
-                } else if (value != null && "collection".equals(value.provider)) {
+                } else if (value != null && ("collection".equals(value.provider)
+                        || BookRatings.NO_COLLECTION_MATCH.equals(value.provider))) {
                     name = text(R.string.book_collection_rating_not_found);
                 } else {
                     name = text(R.string.book_rating_not_found);
@@ -1517,7 +1519,8 @@ final class BookCardDialog {
             String title = sameEdition ? anchor.catalogTitle() : cleanTitle(group.title);
             if (title.isEmpty()) title = cleanTitle(book.title);
             BookMetadataHints hints = BookMetadataHints.forSeriesGroup(group, isbn);
-            return seriesCoverLookup.load(title, book.author, isbn, book.language, hints, true, callback);
+            return seriesCoverLookup.load(title, book.author, isbn, book.language, hints,
+                    BookMetadataHints.cover(book, isbn, null), true, callback);
         }
 
         private void addToStack(List<SeriesOrder.Group> selected, List<SeriesOrder.Group> candidates) {
@@ -1803,13 +1806,18 @@ final class BookCardDialog {
         return rating.url != null && rating.url.startsWith("https://openlibrary.org/");
     }
 
+    private static boolean fivePointScale(CatalogDb.Rating rating) {
+        return isOpenLibrary(rating) || CollectionMetadata.LITRES.equals(rating.provider);
+    }
+
     private static String provider(CatalogDb.Rating rating) {
+        if (CollectionMetadata.LITRES.equals(rating.provider)) return "Литрес";
         return isOpenLibrary(rating) ? "Open Library" : text(R.string.book_fantlab);
     }
 
-    private static String ratingScore(CatalogDb.Rating rating, boolean openLibrary) {
-        return String.format(UiLanguage.locale(), "%.2f/%s", openLibrary ? rating.score / 2 : rating.score,
-                openLibrary ? "5" : "10");
+    private static String ratingScore(CatalogDb.Rating rating, boolean fivePointScale) {
+        return String.format(UiLanguage.locale(), "%.2f/%s", fivePointScale ? rating.score / 2 : rating.score,
+                fivePointScale ? "5" : "10");
     }
 
     private static String voteCount(long count) {
@@ -1824,14 +1832,16 @@ final class BookCardDialog {
 
     static String ratingLabel(CatalogDb.Rating rating) {
         if (rating == null || rating.score == null) return "";
-        return provider(rating) + " · " + ratingScore(rating, isOpenLibrary(rating)) + " · " + voteCount(rating.votes);
+        return provider(rating) + " · " + ratingScore(rating, fivePointScale(rating)) + " · " + voteCount(rating.votes);
     }
 
     static void openRatingSource(Activity activity, CatalogDb.Rating rating) {
         if (rating.url == null || rating.url.isEmpty()) return;
         Uri uri = Uri.parse(rating.url);
         String host = uri.getHost();
-        if (!"https".equals(uri.getScheme()) || !("fantlab.ru".equals(host) || "openlibrary.org".equals(host))) return;
+        if (!"https".equals(uri.getScheme()) || !("fantlab.ru".equals(host) || "openlibrary.org".equals(host)
+                || (CollectionMetadata.LITRES.equals(rating.provider) && "www.litres.ru".equals(host)
+                && uri.getPath() != null && uri.getPath().startsWith("/book/")))) return;
         try {
             activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException error) {

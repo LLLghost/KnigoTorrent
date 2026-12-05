@@ -49,7 +49,7 @@ public final class SeriesScreenTest {
                     (book, done) -> done.accept(SeriesOrder.arrange(book, books, null, null, candidate -> candidate.sameBook(first) ? "9780765397539" : "")),
                     (book, progress, done) -> () -> {}, (book, number, done) -> {},
                     (book, fetch, done) -> () -> {}, author -> {}, (book, format) -> {}, false, () -> {},
-                    (title, author, isbn, language, hints, allowNetwork, done) -> {
+                    (title, author, isbn, language, hints, identity, allowNetwork, done) -> {
                         assertTrue("A visible series row must not be restricted to cache", allowNetwork);
                         requests.add(done);
                         urls.add(hints.fantlabUrl);

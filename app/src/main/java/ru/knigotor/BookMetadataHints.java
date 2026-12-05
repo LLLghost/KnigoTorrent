@@ -31,6 +31,10 @@ final class BookMetadataHints {
         this.fantlabUrl = fantlabUrl;
     }
 
+    static BookMetadataHints noHints() {
+        return NONE;
+    }
+
     static BookMetadataHints forBook(Inpx.Book book, String isbn) {
         List<String> titles = SeriesOrder.onlineTitleAliases(book, isbn);
         if (!titles.isEmpty()) {
@@ -62,6 +66,36 @@ final class BookMetadataHints {
         String work = SeriesOrder.previewFantlabWorkUrl(book);
         return work.isEmpty() ? hints : new BookMetadataHints(SeriesOrder.previewTitleAliases(book),
                 SeriesOrder.authorAliases(book), work);
+    }
+
+    static final class CoverIdentity {
+        final String key;
+        final String publisherIsbn;
+        final int fantlabEdition;
+        final boolean collection;
+
+        CoverIdentity(String key, String publisherIsbn, int fantlabEdition, boolean collection) {
+            this.key = key;
+            this.publisherIsbn = publisherIsbn;
+            this.fantlabEdition = fantlabEdition;
+            this.collection = collection;
+        }
+
+        boolean known() {
+            return fantlabEdition > 0 || !publisherIsbn.isEmpty();
+        }
+    }
+
+    static CoverIdentity cover(Inpx.Book book, String isbn, SeriesOrder.CollectionEdition knownCollection) {
+        SeriesOrder.CollectionEdition collection = knownCollection != null ? knownCollection
+                : SeriesOrder.confirmedCollection(book, isbn);
+        if (collection != null) {
+            CollectionMetadata metadata = CollectionMetadata.forEdition(collection);
+            return new CoverIdentity("collection:" + collection.key, "", metadata == null ? 0 : metadata.fantlabId, true);
+        }
+        if (WorkIdentity.of("", book).collection) return new CoverIdentity("unlinked-collection", "", 0, true);
+        String original = SeriesOrder.standaloneCoverIsbn(book, isbn);
+        return new CoverIdentity(original.isEmpty() ? "" : "standalone:" + original, original, 0, false);
     }
 
     private static BookMetadataHints tolkien(int id, String... titles) {

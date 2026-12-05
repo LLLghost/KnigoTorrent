@@ -158,30 +158,33 @@ final class RatingsPackDownload {
         boolean[] wrotePage = {false};
         Set<String> seen = new HashSet<>();
         try {
+            Exception failure = null;
             for (SourceRegistry.Source source : SourceRegistry.get(context).all()) {
                 checkAllowed(allowed);
                 if (source.opds()) continue;
-                String key = CatalogStores.indexedKey(context, source);
-                if (key == null || !seen.add(key)) continue;
-                OpenLibraryRatings.Projection projection = ratings.applyTo(
-                        CatalogStores.open(context, key), key, allowed, count -> {
-                            wrotePage[0] = true;
-                            matching.accept(count);
-                        });
-                matched += projection.matched;
-                checkAllowed(allowed);
-                if (!projection.completed) {
-                    // A source revision changed during matching. Leave this check incomplete
-                    // so the next run can retry against the already-installed pack.
-                    throw new IOException("Local ratings projection incomplete");
+                try {
+                    String key = CatalogStores.indexedKey(context, source);
+                    if (key == null || !seen.add(key)) continue;
+                    OpenLibraryRatings.Projection projection = ratings.applyTo(
+                            CatalogStores.open(context, key), key, allowed, count -> {
+                                wrotePage[0] = true;
+                                matching.accept(count);
+                            });
+                    matched += projection.matched;
+                    checkAllowed(allowed);
+                    if (!projection.completed && failure == null) {
+                        failure = new IOException("Local ratings projection incomplete");
+                    }
+                } catch (InterruptedIOException interrupted) {
+                    throw interrupted;
+                } catch (IOException | RuntimeException incomplete) {
+                    checkAllowed(allowed);
+                    if (failure == null) failure = incomplete;
                 }
             }
             checkAllowed(allowed);
+            if (failure != null) throw new ProjectionIncompleteException(failure);
             return new Result(current, downloaded, matched);
-        } catch (InterruptedIOException interrupted) {
-            throw interrupted;
-        } catch (IOException | RuntimeException incomplete) {
-            throw new ProjectionIncompleteException(incomplete);
         } finally {
             // Projection commits each page independently. Already written scores
             // are useful even if cancellation prevented checking the rest.

@@ -101,6 +101,10 @@ public final class RatingsPackDownloadTest {
         android.content.Context context = RuntimeEnvironment.getApplication();
         String key = "2222222222222222222222222222222222222222";
         CatalogDb catalog = fixtureCatalog(context, key);
+        String healthyKey = "3333333333333333333333333333333333333333";
+        SourceRegistry.get(context).addLegacy(healthyKey, "Healthy fixture catalog");
+        CatalogDb healthy = CatalogStores.open(context, healthyKey);
+        healthy.replaceDirect(healthyKey, Collections.singletonList(fixtureBook()));
         byte[] data = pack("2026-12-10");
         String hash = sha(data);
         AtomicInteger assets = new AtomicInteger();
@@ -122,6 +126,8 @@ public final class RatingsPackDownloadTest {
         } catch (IOException expected) {
             assertTrue(replaced.get());
             assertEquals("", catalog.offlineRatingState(key).snapshot);
+            assertEquals(OpenLibraryRatings.get(context).current().token, healthy.offlineRatingState(healthyKey).snapshot);
+            assertNotNull(healthy.rating(healthyKey, fixtureBook()).score);
             assertEquals(1, assets.get());
         }
 

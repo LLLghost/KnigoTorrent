@@ -76,6 +76,44 @@ final class BookAnnotationProvider {
         return lookup(book, titleAliases, authorAliases, matchedWorkUrl, new OnlineRequest());
     }
 
+    static Result lookupCollection(CollectionMetadata metadata) throws IOException {
+        return lookupCollection(metadata, metadata::lookup, new OnlineRequest());
+    }
+
+    interface CollectionLookup {
+        CollectionMetadata.Details get() throws IOException;
+    }
+
+    static Result lookupCollection(CollectionMetadata metadata, CollectionLookup primary, Request request)
+            throws IOException {
+        IOException serviceError = null;
+        try {
+            CollectionMetadata.Details details = primary.get();
+            if (details != null) {
+                Result description = result(details.description, "Литрес", metadata.url);
+                if (description != null) return description;
+            }
+        } catch (IOException unavailable) {
+            checkInterrupted();
+            serviceError = unavailable;
+        }
+        Object data = request.get(FANTLAB_API + "/edition/" + metadata.fantlabId);
+        if (data instanceof JSONObject) {
+            JSONObject edition = (JSONObject) data;
+            JSONArray isbns = edition.optJSONArray("isbns");
+            if (edition.optInt("edition_id") == metadata.fantlabId && isbns != null) {
+                for (int i = 0; i < isbns.length(); i++) {
+                    if (metadata.isbn.equals(isbns.optString(i).replaceAll("[^0-9]", ""))) {
+                        return result(edition.optString("description"), "Фантлаб",
+                                FANTLAB_SITE + "/edition" + metadata.fantlabId);
+                    }
+                }
+            }
+        }
+        if (serviceError != null) throw serviceError;
+        return null;
+    }
+
     /** A verified work-level description, not an assertion about an indexed edition. */
     static Result lookupWorkPreview(Inpx.Book book, List<String> titleAliases,
                                     List<String> authorAliases, String knownWorkUrl) throws IOException {

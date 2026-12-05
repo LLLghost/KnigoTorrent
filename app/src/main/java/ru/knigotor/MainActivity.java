@@ -2575,7 +2575,11 @@ public final class MainActivity extends Activity {
                 if (task.cancelled) return;
                 CatalogDb catalog = database(sourceKey);
                 CatalogDb.Rating rating = catalog.rating(sourceKey, book);
-                if (!fetch && obsoleteUnmatched(rating)) rating = null;
+                if (!fetch && (obsoleteUnmatched(rating)
+                        || (rating != null && "collection".equals(rating.provider)
+                        && BookRatings.hasCollectionRatingSource(book, bookDetails.isbn(sourceKey, book))))) {
+                    rating = null;
+                }
                 if (fetch && shouldFetchRating(sourceKey, book, rating)) {
                     CatalogDb.Rating previous = rating;
                     try {
@@ -2613,7 +2617,12 @@ public final class MainActivity extends Activity {
         if ("edition".equals(rating.provider)) {
             return !"edition".equals(BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)));
         }
-        if (rating.score == null) return !"collection".equals(rating.provider);
+        if (rating.score == null) {
+            if ("collection".equals(rating.provider)) {
+                return BookRatings.hasCollectionRatingSource(book, bookDetails.isbn(sourceKey, book));
+            }
+            return true;
+        }
         long age = System.currentTimeMillis() - rating.checkedAt;
         return age < 0 || age >= RATING_RECHECK;
     }
@@ -2622,7 +2631,8 @@ public final class MainActivity extends Activity {
         if (rating == null || rating.score != null) return false;
         long age = System.currentTimeMillis() - rating.checkedAt;
         return rating.provider.isEmpty() || CatalogDb.LEGACY_UNMATCHED_RATING.equals(rating.provider)
-                || (CatalogDb.UNMATCHED_RATING.equals(rating.provider)
+                || ((CatalogDb.UNMATCHED_RATING.equals(rating.provider)
+                || BookRatings.NO_COLLECTION_MATCH.equals(rating.provider))
                 && (age < 0 || age >= UNRATED_RECHECK));
     }
 
@@ -2775,7 +2785,21 @@ public final class MainActivity extends Activity {
         IOException serviceError = null;
         String isbn = bookDetails.isbn(key, book);
         String blocked = BookRatings.blockedReason(book, isbn);
-        if (blocked == null) {
+        CollectionMetadata collection = CollectionMetadata.forEdition(SeriesOrder.confirmedCollection(book, isbn));
+        if (collection != null) {
+            task.update(text(R.string.book_desc_searching));
+            try {
+                BookAnnotationProvider.Result found = BookAnnotationProvider.lookupCollection(collection);
+                TorrentRanges.checkInterrupted();
+                if (found != null) {
+                    bookDetails.saveOnlineAnnotation(key, book, found.text, found.source);
+                    return annotationWithSource(found.text, found.source);
+                }
+            } catch (IOException unavailable) {
+                TorrentRanges.checkInterrupted();
+                serviceError = unavailable;
+            }
+        } else if (blocked == null) {
             task.update(text(R.string.book_desc_searching));
             BookMetadataHints hints = BookMetadataHints.forBook(book, isbn);
             String address = hints.fantlabUrl;
@@ -3848,8 +3872,10 @@ public final class MainActivity extends Activity {
             rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             rowViews.cover.setColorFilter(appearance.muted);
             rowViews.cover.setPadding(dp(9), dp(9), dp(9), dp(9));
+            BookMetadataHints.CoverIdentity identity = BookMetadataHints.cover(book, "",
+                    hit == null ? null : hit.collection);
             rowViews.request = BookCovers.get(MainActivity.this).load(coverTitle, book.author,
-                    null, book.language, false, bitmap -> {
+                    null, book.language, BookMetadataHints.noHints(), identity, identity.known(), bitmap -> {
                         if (rowViews.shown != book || bitmap == null) return;
                         rowViews.cover.setColorFilter(null);
                         rowViews.cover.setPadding(0, 0, 0, 0);

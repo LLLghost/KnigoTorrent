@@ -151,6 +151,23 @@ public final class SeriesOrder {
     private static final long[] FANTLAB_MAIN_WORKS = {
             912136L, 994841L, 994846L, 996149L, 1207601L, 1306288L, 1644083L, 2179735L
     };
+    // ISBNs of standalone original-language editions listed by Tor/Macmillan.
+    // These are cover sources, not evidence about the local download.
+    private static final String[] ORIGINAL_COVER_ISBNS = {
+            "9780765397522", "9781250186928", "9781250185433", "9781250185464",
+            "9781250229847", "9781250765376", "9781250826985"
+    };
+
+    public static String standaloneCoverIsbn(Inpx.Book book, String isbn) {
+        Work work = availabilityWork(book);
+        if (work == null || work.kind != Kind.BOOK) return "";
+        Work resolved = availabilityEdition(work, isbn);
+        if (resolved == null || resolved.kind != Kind.BOOK) return "";
+        BigDecimal number = resolved.standalone == null ? resolved.position : resolved.standalone.position;
+        int index = number == null ? -1 : number.intValue() - 1;
+        return index >= 0 && index < ORIGINAL_COVER_ISBNS.length ? ORIGINAL_COVER_ISBNS[index] : "";
+    }
+
     private static final Map<String, Work> MURDERBOT_TITLES = new HashMap<>();
     private static final Map<Work, Map<String, Work>> KNOWN_EDITIONS = new HashMap<>();
     private static final Map<String, Work> ISBN_EDITIONS = new HashMap<>();
@@ -508,7 +525,7 @@ public final class SeriesOrder {
             Work work = availabilityWork(book);
             if (work == null || work.kind != Kind.BOOK) return null;
             Work resolved = availabilityEdition(work, isbn);
-            if (resolved.kind == Kind.COLLECTION) return null;
+            if (resolved == null || resolved.kind == Kind.COLLECTION) return null;
             // A label like “All Systems Red” is enough for navigation, not for identifying its file.
             return resolved.standalone == null ? resolved.position : resolved.standalone.position;
         }

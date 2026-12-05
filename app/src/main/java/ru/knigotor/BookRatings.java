@@ -15,6 +15,12 @@ final class BookRatings {
                                   RatingsProvider.Connection opener) throws IOException {
         TorrentRanges.checkInterrupted();
         String isbn = details.isbn(sourceKey, book);
+        SeriesOrder.CollectionEdition edition = SeriesOrder.confirmedCollection(book, isbn);
+        if (edition != null) {
+            CollectionMetadata metadata = CollectionMetadata.forEdition(edition);
+            CollectionMetadata.Details found = metadata == null ? null : metadata.lookup();
+            return collectionRating(book, metadata, found, System.currentTimeMillis());
+        }
         String blocked = blockedReason(book, isbn);
         if (blocked != null) {
             return new CatalogDb.Rating(book.archive, book.file, null, 0, blocked, "", System.currentTimeMillis());
@@ -30,9 +36,28 @@ final class BookRatings {
         return new CatalogDb.Rating(book.archive, book.file, result.score, result.votes, result.provider, result.url, foundAt);
     }
 
+    static CatalogDb.Rating collectionRating(Inpx.Book book, CollectionMetadata metadata,
+                                             CollectionMetadata.Details found, long now) {
+        if (metadata != null && found != null && found.score != null) {
+            return new CatalogDb.Rating(book.archive, book.file, found.score, found.votes,
+                    CollectionMetadata.LITRES, metadata.url, now);
+        }
+        return new CatalogDb.Rating(book.archive, book.file, null, 0,
+                metadata != null && metadata.hasRatingSource() ? NO_COLLECTION_MATCH : "collection", "", now);
+    }
+
+    static final String NO_COLLECTION_MATCH = "no-collection-match-v1";
+
+    static boolean hasCollectionRatingSource(Inpx.Book book, String isbn) {
+        CollectionMetadata metadata = CollectionMetadata.forEdition(SeriesOrder.confirmedCollection(book, isbn));
+        return metadata != null && metadata.hasRatingSource();
+    }
+
     static String blockedReason(Inpx.Book book, String isbn) {
         if (!SeriesOrder.isKnownSeries(book)) return null;
-        if (WorkIdentity.of("", book).collection) return "collection";
+        if (WorkIdentity.of("", book).collection || SeriesOrder.confirmedCollection(book, isbn) != null) {
+            return "collection";
+        }
         SeriesOrder.Group work =
                 SeriesOrder.arrange(book, Collections.singletonList(book), null, null, candidate -> isbn).current;
         if (work == null) return null;
