@@ -1971,6 +1971,7 @@ public final class MainActivity extends Activity {
         searchPages = null;
         books.clear();
         bookHits.clear();
+        adapter.resetCoverBudget();
         adapter.notifyDataSetChanged();
         showResults();
         if (delay) main.postDelayed(searchDebounce, 220);
@@ -2260,10 +2261,14 @@ public final class MainActivity extends Activity {
                             (book, result) -> requestSeries(key, book, result),
                             (book, progress, result) -> requestAnnotation(seriesSource.sourceId, key, book, progress, result),
                             (book, number, result) -> saveBookNumber(key, book, number, result),
-                            (book, fetch, result) -> requestBookRating(key, book, fetch, result), this::showAuthor,
+                            (book, fetch, result) -> requestBookRating(seriesSource.sourceId, key, book, fetch, result), this::showAuthor,
                             (book, format) -> download(seriesSource.sourceId, book, format), needsMetadata,
                             () -> chooseLibraryIndexForSource(seriesSource.sourceId));
                     bookCard.setSeriesChoices((book, callback) -> loadSeriesChoices(seriesSource, book, callback));
+                    bookCard.setCoverIsbnLookup((book, callback) -> details.execute(() -> {
+                        String isbn = BookCovers.isbn(bookDetails.isbn(key, book));
+                        post(() -> callback.accept(isbn));
+                    }));
                     bookCard.setEditionLookup((book, callback) ->
                             requestEditionEvidence(seriesSource.sourceId, key, book, callback));
                     bookCard.show(anchorBook, options);
@@ -2565,7 +2570,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private Runnable requestBookRating(String sourceKey, Inpx.Book book, boolean fetch,
+    private Runnable requestBookRating(String sourceId, String sourceKey, Inpx.Book book, boolean fetch,
                                        BiConsumer<CatalogDb.Rating, String> result) {
         if (isDestroyed()) return () -> {};
         Task task = new Task(null);
@@ -2575,11 +2580,24 @@ public final class MainActivity extends Activity {
                 if (task.cancelled) return;
                 CatalogDb catalog = database(sourceKey);
                 CatalogDb.Rating rating = catalog.rating(sourceKey, book);
-                if (!fetch && (obsoleteUnmatched(rating)
-                        || (rating != null && "collection".equals(rating.provider)
-                        && BookRatings.hasCollectionRatingSource(book, bookDetails.isbn(sourceKey, book))))) {
-                    rating = null;
+                String isbn = bookDetails.isbn(sourceKey, book);
+                // Consult locally available FB2 headers only; don't start a torrent to fetch a rating.
+                if (fetch && BookCovers.isbn(isbn).isEmpty() && WorkIdentity.of("", book).collection
+                        && BookMedia.convertible(book) && bookDetails.annotation(sourceKey, book) == null) {
+                    try {
+                        TorrentLibrary library = openDownloadSource(sourceId);
+                        Fb2Metadata metadata = readBookMetadata(library, book, false,
+                                new TorrentRanges.ReadBudget(0, 850, 850));
+                        bookDetails.saveMetadata(sourceKey, book, metadata);
+                        isbn = metadata.isbn;
+                    } catch (IOException unavailable) {
+                        if (task.cancelled) return;
+                    }
                 }
+                boolean stale = obsoleteUnmatched(rating) || (rating != null && rating.score == null
+                        && ("collection".equals(rating.provider) || "no-collection-match-v1".equals(rating.provider)))
+                        || BookRatings.mismatchedCollectionRating(book, isbn, rating);
+                if (stale) rating = null;
                 if (fetch && shouldFetchRating(sourceKey, book, rating)) {
                     CatalogDb.Rating previous = rating;
                     try {
@@ -2593,6 +2611,7 @@ public final class MainActivity extends Activity {
                         updateVisibleRating(sourceKey, book, previous, rating);
                     } else {
                         rating = catalog.rating(sourceKey, book);
+                        if (BookRatings.mismatchedCollectionRating(book, isbn, rating)) rating = null;
                     }
                 }
                 replyRating(task, result, rating, null);
@@ -2617,12 +2636,7 @@ public final class MainActivity extends Activity {
         if ("edition".equals(rating.provider)) {
             return !"edition".equals(BookRatings.blockedReason(book, bookDetails.isbn(sourceKey, book)));
         }
-        if (rating.score == null) {
-            if ("collection".equals(rating.provider)) {
-                return BookRatings.hasCollectionRatingSource(book, bookDetails.isbn(sourceKey, book));
-            }
-            return true;
-        }
+        if (rating.score == null) return true;
         long age = System.currentTimeMillis() - rating.checkedAt;
         return age < 0 || age >= RATING_RECHECK;
     }
@@ -2763,7 +2777,14 @@ public final class MainActivity extends Activity {
         String local = bookDetails.annotation(key, book);
         if (local != null && !local.isEmpty()) return local;
         BookDetailsStore.OnlineAnnotation cached = bookDetails.onlineAnnotation(key, book);
-        if (cached != null) return annotationWithSource(cached.text, cached.provider);
+        String cachedIsbn = bookDetails.isbn(key, book);
+        if (cached != null) {
+            boolean collection = "collection".equals(BookRatings.blockedReason(book, cachedIsbn));
+            if (!collection) return annotationWithSource(cached.text, cached.provider);
+            if (cached.provider.startsWith("collection:")) {
+                return annotationWithSource(cached.text, cached.provider.substring("collection:".length()));
+            }
+        }
 
         TorrentLibrary opened = null;
         boolean convertible = BookMedia.convertible(book);
@@ -2786,13 +2807,13 @@ public final class MainActivity extends Activity {
         String isbn = bookDetails.isbn(key, book);
         String blocked = BookRatings.blockedReason(book, isbn);
         CollectionMetadata collection = CollectionMetadata.forEdition(SeriesOrder.confirmedCollection(book, isbn));
-        if (collection != null) {
+        if ("collection".equals(blocked)) {
             task.update(text(R.string.book_desc_searching));
             try {
-                BookAnnotationProvider.Result found = BookAnnotationProvider.lookupCollection(collection);
+                BookAnnotationProvider.Result found = BookAnnotationProvider.lookupCollection(book, isbn, collection);
                 TorrentRanges.checkInterrupted();
                 if (found != null) {
-                    bookDetails.saveOnlineAnnotation(key, book, found.text, found.source);
+                    bookDetails.saveOnlineAnnotation(key, book, found.text, "collection:" + found.source);
                     return annotationWithSource(found.text, found.source);
                 }
             } catch (IOException unavailable) {
@@ -3824,6 +3845,12 @@ public final class MainActivity extends Activity {
     }
 
     private final class BookAdapter extends BaseAdapter {
+        private BookCovers.Discovery searchCovers;
+
+        void resetCoverBudget() {
+            searchCovers = BookCovers.get(MainActivity.this).discovery();
+        }
+
         @Override public int getCount() { return books.size(); }
         @Override public Inpx.Book getItem(int position) { return books.get(position); }
         @Override public long getItemId(int position) { return position; }
@@ -3872,16 +3899,24 @@ public final class MainActivity extends Activity {
             rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             rowViews.cover.setColorFilter(appearance.muted);
             rowViews.cover.setPadding(dp(9), dp(9), dp(9), dp(9));
-            BookMetadataHints.CoverIdentity identity = BookMetadataHints.cover(book, "",
-                    hit == null ? null : hit.collection);
-            rowViews.request = BookCovers.get(MainActivity.this).load(coverTitle, book.author,
-                    null, book.language, BookMetadataHints.noHints(), identity, identity.known(), bitmap -> {
+            String isbn = hit == null ? "" : hit.coverIsbn;
+            BookMetadataHints.CoverIdentity identity = BookMetadataHints.cover(book, isbn, hit == null ? null : hit.collection);
+            BookCovers.Callback applyCover = bitmap -> {
                         if (rowViews.shown != book || bitmap == null) return;
                         rowViews.cover.setColorFilter(null);
                         rowViews.cover.setPadding(0, 0, 0, 0);
                         rowViews.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                         rowViews.cover.setImageBitmap(bitmap);
-                    });
+            };
+            BookCovers covers = BookCovers.get(MainActivity.this);
+            if (!identity.known() && !query.trim().isEmpty()) {
+                if (searchCovers == null) resetCoverBudget();
+                rowViews.request = searchCovers.loadEdition(coverTitle, book.author, isbn, book.language,
+                        identity, applyCover);
+            } else {
+                rowViews.request = covers.load(coverTitle, book.author, isbn, book.language,
+                        BookMetadataHints.noHints(), identity, identity.known(), applyCover);
+            }
             String authorSeries = BookMedia.audio(book) ? text(R.string.main_audio) : "";
             if (!book.author.isEmpty()) {
                 if (!authorSeries.isEmpty()) authorSeries += " · ";

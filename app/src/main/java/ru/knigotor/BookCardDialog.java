@@ -200,6 +200,7 @@ final class BookCardDialog {
         boolean seriesRefreshPending;
         boolean ratingCheckedOnline;
         boolean ratingRetriedAfterDescription;
+        String checkedCoverIsbn;
         boolean descriptionOpen;
         int scrollY;
 
@@ -210,7 +211,8 @@ final class BookCardDialog {
         }
 
         boolean collection() {
-            return !choices.collectionContents.isEmpty() || COLLECTION_NOTE.matcher(book.title).find()
+            return !choices.collectionContents.isEmpty() || WorkIdentity.of("", book).collection
+                    || COLLECTION_NOTE.matcher(book.title).find()
                     || (choices.displayTitle != null && COLLECTION_NOTE.matcher(choices.displayTitle).find())
                     || (series != null && series.current != null
                     && series.current.kind == SeriesOrder.Kind.COLLECTION);
@@ -263,6 +265,7 @@ final class BookCardDialog {
     private final SeriesCoverLookup seriesCoverLookup;
     private Screen active;
     private SeriesChoices seriesChoices;
+    private BiConsumer<Book, Consumer<String>> coverIsbnLookup;
     private EditionLookup editionLookup;
 
     BookCardDialog(Activity activity, Appearance appearance, SeriesLookup seriesLookup,
@@ -294,6 +297,10 @@ final class BookCardDialog {
 
     void setSeriesChoices(SeriesChoices choices) {
         seriesChoices = choices;
+    }
+
+    void setCoverIsbnLookup(BiConsumer<Book, Consumer<String>> lookup) {
+        coverIsbnLookup = lookup;
     }
 
     void setEditionLookup(EditionLookup lookup) {
@@ -841,7 +848,8 @@ final class BookCardDialog {
 
         private void loadCover() {
             String title = bookRoute.collection() ? book.title : bookRoute.catalogTitle();
-            String isbn = bookRoute.choices.isbn == null ? "" : bookRoute.choices.isbn;
+            String isbn = bookRoute.checkedCoverIsbn == null ? bookRoute.choices.isbn : bookRoute.checkedCoverIsbn;
+            if (isbn == null) isbn = "";
             if (title.equals(coverTitle) && isbn.equals(coverIsbn)) return;
             coverTitle = title;
             coverIsbn = isbn;
@@ -1186,6 +1194,7 @@ final class BookCardDialog {
                 cancelAnnotation = null;
                 bookRoute.annotation = value;
                 showAnnotation(error);
+                refreshCoverIsbn(true);
                 if (value != null && !value.startsWith(text(R.string.annotation_work_preview) + "\n\n")) {
                     recheckRatingAfterDescription();
                     if (hasSeries()) lookupSeries(bookRoute, true);
@@ -1243,9 +1252,20 @@ final class BookCardDialog {
                 boolean missing = value == null || value.score == null;
                 String failure = error == null && !fetch && missing ? bookRoute.ratingFailure : error;
                 renderRating(failure);
+                if (fetch) refreshCoverIsbn(false);
                 recheckRatingAfterDescription();
             });
             if (request == ratingGeneration && ratingLoading) cancelRating = cancellation;
+        }
+
+        private void refreshCoverIsbn(boolean retryRating) {
+            if (coverIsbnLookup == null || !bookRoute.collection()) return;
+            coverIsbnLookup.accept(book, isbn -> {
+                if (active != this || isbn == null || isbn.isEmpty() || isbn.equals(coverIsbn)) return;
+                bookRoute.checkedCoverIsbn = isbn;
+                loadCover();
+                if (retryRating && !ratingLoading && (rating == null || rating.score == null)) loadRating(true);
+            });
         }
 
         private boolean mayFindRating() {

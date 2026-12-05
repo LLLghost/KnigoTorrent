@@ -73,12 +73,19 @@ final class BookMetadataHints {
         final String publisherIsbn;
         final int fantlabEdition;
         final boolean collection;
+        final EditionMetadata.Query editionQuery;
 
         CoverIdentity(String key, String publisherIsbn, int fantlabEdition, boolean collection) {
+            this(key, publisherIsbn, fantlabEdition, collection, null);
+        }
+
+        CoverIdentity(String key, String publisherIsbn, int fantlabEdition, boolean collection,
+                      EditionMetadata.Query editionQuery) {
             this.key = key;
             this.publisherIsbn = publisherIsbn;
             this.fantlabEdition = fantlabEdition;
             this.collection = collection;
+            this.editionQuery = editionQuery;
         }
 
         boolean known() {
@@ -91,9 +98,13 @@ final class BookMetadataHints {
                 : SeriesOrder.confirmedCollection(book, isbn);
         if (collection != null) {
             CollectionMetadata metadata = CollectionMetadata.forEdition(collection);
-            return new CoverIdentity("collection:" + collection.key, "", metadata == null ? 0 : metadata.fantlabId, true);
+            return new CoverIdentity("collection:" + collection.key, "", metadata == null ? 0 : metadata.fantlabId,
+                    true, new EditionMetadata.Query(book, isbn));
         }
-        if (WorkIdentity.of("", book).collection) return new CoverIdentity("unlinked-collection", "", 0, true);
+        if (WorkIdentity.of("", book).collection) {
+            EditionMetadata.Query query = new EditionMetadata.Query(book, isbn);
+            return new CoverIdentity("generic-collection:" + query.coverKey(), "", 0, true, query);
+        }
         String original = SeriesOrder.standaloneCoverIsbn(book, isbn);
         return new CoverIdentity(original.isEmpty() ? "" : "standalone:" + original, original, 0, false);
     }

@@ -95,6 +95,11 @@ final class BookCovers {
             return BookCovers.this.load(new Query(title, author, null, language, titleAliases, authorAliases,
                     verifiedFantlabWorkUrl), true, this, callback);
         }
+        Request loadEdition(String title, String author, String isbn, String language,
+                            BookMetadataHints.CoverIdentity identity, Callback callback) {
+            return BookCovers.this.load(new Query(title, author, isbn, language, Collections.emptyList(),
+                    Collections.emptyList(), "", identity), true, this, callback);
+        }
     }
 
     private static final String PREFERENCES = "book-covers";
@@ -286,8 +291,14 @@ final class BookCovers {
                             "litres.ru", FANT_COVERS, MAX_IMAGE_BYTES, "image/*"));
                 }
             }
-            if (!query.isbn.isEmpty() && query.identity.fantlabEdition == 0) {
-                lookups.add(() -> openImage("isbn", query.isbn));
+            if (query.identity.editionQuery != null && query.identity.editionQuery.usable()) {
+                lookups.add(() -> {
+                    EditionMetadata.Edition verified = EditionMetadata.lookup(query.identity.editionQuery);
+                    if (verified == null) return null;
+                    byte[] image = fantlabImage(verified.cover);
+                    if (dimensions(image) != null || query.isbn.isEmpty()) return image;
+                    return openImage("isbn", query.isbn);
+                });
             }
             return firstImage(lookups);
         }
@@ -707,8 +718,8 @@ final class BookCovers {
         String workKey() {
             if (identity != null && identity.known()) return digest("verified-cover-v1\n" + identity.key);
             if (identity != null && identity.collection) {
-                return digest("collection-cover-v1\n" + identity.key + "\n" + isbn + "\n"
-                        + titleKey + "\n" + String.join("\n", authorKeys));
+                return digest("collection-cover-v2\n" + identity.key
+                        + (identity.editionQuery == null ? "" : "\n" + identity.editionQuery.coverKey()));
             }
             return titleKey.isEmpty() || authorKeys.isEmpty() ? null
                     : digest("book\n" + language + "\n" + titleKey + "\n" + String.join("\n", authorKeys));
@@ -824,7 +835,7 @@ final class BookCovers {
                 .toLowerCase(Locale.ROOT).replace('ё', 'е')).replaceAll(" ").trim();
     }
 
-    private static String isbn(String value) {
+    static String isbn(String value) {
         if (value == null || value.length() > 48) return "";
         String digits = ISBN_SEPARATORS.matcher(value).replaceAll("").toUpperCase(Locale.ROOT);
         if (digits.matches("[0-9]{9}[0-9X]")) {

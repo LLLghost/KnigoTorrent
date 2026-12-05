@@ -82,27 +82,31 @@ public final class CatalogSearch {
         public final String workTitle;
         public final boolean workIsCollection;
         public final SeriesOrder.CollectionEdition collection;
+        final String coverIsbn;
 
         private Hit(Source source, Inpx.Book book, WorkIdentity identity, CatalogDb.Rating rating) {
-            this(source, book, identity, rating, null);
+            this(source, book, identity, rating, null, "");
         }
 
         private Hit(Source source, Inpx.Book book, WorkIdentity identity, CatalogDb.Rating rating,
-                    SeriesOrder.CollectionEdition collection) {
+                    SeriesOrder.CollectionEdition collection, String coverIsbn) {
             this.source = source;
             this.sourceId = source.sourceId;
             this.sourceKey = source.sourceKey;
             this.book = book;
-            this.rating = rating;
+            this.coverIsbn = coverIsbn;
             this.collection = collection;
-            workKey = routedKey(identity, collection);
+            workKey = editionKey(identity, collection, coverIsbn);
             workTitle = collection == null ? identity.title : collection.title;
             workIsCollection = collection != null || identity.collection;
+            this.rating = workIsCollection && rating != null && rating.score != null
+                    && !BookRatings.editionSpecific(rating) ? null : rating;
         }
     }
 
-    private static String routedKey(WorkIdentity identity, SeriesOrder.CollectionEdition collection) {
-        return collection == null ? identity.key : "confirmed-collection\0" + collection.key;
+    private static String editionKey(WorkIdentity identity, SeriesOrder.CollectionEdition collection, String isbn) {
+        if (collection != null) return "confirmed-collection\0" + collection.key;
+        return identity.collection && !isbn.isEmpty() ? identity.key + "\0" + isbn : identity.key;
     }
 
     static Hit hit(Source source, Inpx.Book book, CatalogDb.Rating rating) {
@@ -110,7 +114,7 @@ public final class CatalogSearch {
     }
 
     static Hit withRating(Hit hit, CatalogDb.Rating rating) {
-        return new Hit(hit.source, hit.book, WorkIdentity.of(hit.sourceKey, hit.book), rating, hit.collection);
+        return new Hit(hit.source, hit.book, WorkIdentity.of(hit.sourceKey, hit.book), rating, hit.collection, hit.coverIsbn);
     }
 
     public static final class Pages {
@@ -154,9 +158,13 @@ public final class CatalogSearch {
                 cancellation.throwIfCanceled();
                 SourceRows current = ready.remove();
                 Inpx.Book book = current.rows.remove().book;
-                SeriesOrder.CollectionEdition edition = confirmCollection(current.source.sourceKey, book, isbn);
-                RoutedBook match = new RoutedBook(current.source, book, edition);
-                if (shown.add(routedKey(match.identity, edition))) page.add(match);
+                WorkIdentity identity = WorkIdentity.of(current.source.sourceKey, book);
+                String saved = identity.collection || SeriesOrder.mayBeCollection(book)
+                        ? BookCovers.isbn(isbn.apply(current.source.sourceKey, book)) : "";
+                SeriesOrder.CollectionEdition edition = SeriesOrder.confirmedCollection(book, saved);
+                RoutedBook match = new RoutedBook(current.source, book, identity, edition, saved);
+                String key = editionKey(identity, edition, saved);
+                if (shown.add(key)) page.add(match);
                 if (current.ensureHead(query, cancellation)) ready.add(current);
             }
             return withRatings(page);
@@ -217,16 +225,23 @@ public final class CatalogSearch {
         final Inpx.Book book;
         final WorkIdentity identity;
         final SeriesOrder.CollectionEdition collection;
+        final String coverIsbn;
 
         RoutedBook(Source source, Inpx.Book book) {
             this(source, book, null);
         }
 
         RoutedBook(Source source, Inpx.Book book, SeriesOrder.CollectionEdition collection) {
+            this(source, book, WorkIdentity.of(source.sourceKey, book), collection, "");
+        }
+
+        RoutedBook(Source source, Inpx.Book book, WorkIdentity identity,
+                   SeriesOrder.CollectionEdition collection, String coverIsbn) {
             this.source = source;
             this.book = book;
-            this.identity = WorkIdentity.of(source.sourceKey, book);
+            this.identity = identity;
             this.collection = collection;
+            this.coverIsbn = coverIsbn;
         }
     }
 
@@ -389,6 +404,11 @@ public final class CatalogSearch {
 
         boolean matches(RoutedBook candidate) {
             boolean sameKey = identity.key.equals(candidate.identity.key);
+            if (identity.collection) {
+                String own = BookCovers.isbn(isbn.apply(anchor.sourceKey, anchor.book));
+                String other = sameKey ? BookCovers.isbn(isbn.apply(candidate.source.sourceKey, candidate.book)) : "";
+                return !own.isEmpty() && own.equals(other);
+            }
             if (!sameKey && (translationAliases.isEmpty() || candidate.identity.collection)) return false;
             boolean candidateNeedsEvidence = needsEditionEvidence(candidate.book, candidate.identity);
             boolean mayBeCollection = SeriesOrder.mayBeCollection(candidate.book);
@@ -469,7 +489,7 @@ public final class CatalogSearch {
         List<Hit> result = new ArrayList<>(routed.size());
         for (RoutedBook item : routed) {
             CatalogDb.Rating rating = ratings.get(item.source).get(CatalogDb.ratingKey(item.book));
-            result.add(new Hit(item.source, item.book, item.identity, rating, item.collection));
+            result.add(new Hit(item.source, item.book, item.identity, rating, item.collection, item.coverIsbn));
         }
         return result;
     }

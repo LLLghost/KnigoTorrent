@@ -114,6 +114,25 @@ final class BookAnnotationProvider {
         return null;
     }
 
+    static Result lookupCollection(Inpx.Book book, String isbn, CollectionMetadata preferred) throws IOException {
+        IOException serviceError = null;
+        if (preferred != null) {
+            try {
+                Result known = lookupCollection(preferred);
+                if (known != null) return known;
+            } catch (IOException unavailable) {
+                checkInterrupted();
+                serviceError = unavailable;
+            }
+        }
+        EditionMetadata.Edition edition = EditionMetadata.lookup(new EditionMetadata.Query(book, isbn));
+        if (edition != null && !edition.description.isEmpty()) {
+            return new Result(edition.description, "Фантлаб", edition.url());
+        }
+        if (serviceError != null) throw serviceError;
+        return null;
+    }
+
     /** A verified work-level description, not an assertion about an indexed edition. */
     static Result lookupWorkPreview(Inpx.Book book, List<String> titleAliases,
                                     List<String> authorAliases, String knownWorkUrl) throws IOException {
@@ -489,7 +508,7 @@ final class BookAnnotationProvider {
         }
     }
 
-    private static final class OnlineRequest implements Request {
+    static final class OnlineRequest implements Request {
         private final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOOKUP_MILLIS);
 
         @Override public Object get(String location) throws IOException {
